@@ -34,6 +34,9 @@ extensions = [
     "sphinx.ext.napoleon",  # support for numpy and google style docstrings
     "sphinx_favicon",  # support for favicon
     "nbsphinx",  # for integrating jupyter notebooks
+    # k3d views of the executed notebooks shown as snapshots (k3d 3 widgets
+    # cannot show in static pages)
+    "openalea.widgets.sphinx",
     "myst_parser",  # for parsing .md files
 ]
 

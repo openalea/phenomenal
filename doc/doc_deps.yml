@@ -15,6 +15,8 @@ dependencies:
   - nbsphinx
   - ipykernel
   - ipython_genutils
+  # Sphinx extension showing the k3d views of the notebooks (doc/conf.py)
+  - openalea.widgets
   # imported by the example notebooks
   - openalea.phenotyping_data
   - pandas
