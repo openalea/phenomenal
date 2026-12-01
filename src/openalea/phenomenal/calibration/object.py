@@ -195,7 +195,8 @@ class CalibrationCamera(CalibrationFrame):
 
         return:
          - (u, v): coordinate of point in image in pix if depth=False (default),
-           (u, v, depth) otherwise
+           (u, v, depth) otherwise; an array of them (one row per point) for an
+           array of points
         """
         pt = numpy.array(point_3d)
         x, y, z = pt.T
@@ -204,10 +205,10 @@ class CalibrationCamera(CalibrationFrame):
         u = x / z * fx + cx
         v = y / z * fy + cy
 
-        if depth:
-            return numpy.column_stack((u, v, z))
-        else:
-            return numpy.column_stack((u, v))
+        coords = (u, v, z) if depth else (u, v)
+        if pt.ndim == 1:  # a single point: (u, v), as before 1.10
+            return numpy.array(coords)
+        return numpy.column_stack(coords)
 
     def get_projection(self, depth=False):
         fr_cam = self.get_frame()
