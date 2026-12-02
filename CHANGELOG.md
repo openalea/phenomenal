@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 * The projections of `Calibration.get_projection` (and `CalibrationCamera.pixel_coordinates`) return `(u, v)` again for a single 3D point, instead of a `(1, 2)` array (since the `depth` option); an array of points still gives one row per point.
+* `detect_checkerboards` with `recursive=True` crashed when an image had fewer than `max_items` chessboards.
 * `Display.screenshot`, and the `screenshot_filename` option of the `show_*` functions, with recent VTK versions.
 * `tolerant_reconstruction` and `multi_tolerant_reconstruction` crashed with their default `clear_outside`, which is now `True`.
 * `project_voxels_position_on_image` crashed on voxels whose visible part is a single line of pixels.

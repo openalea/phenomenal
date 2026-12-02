@@ -73,3 +73,18 @@ if __name__ == "__main__":
         if func_name.startswith("test_"):
             print("{func_name}".format(func_name=func_name))
             eval(func_name)()
+
+
+def test_detect_checkerboards_recursive():
+    from openalea.phenomenal.calibration.chessboard import detect_checkerboards
+
+    squares = numpy.indices((7, 9)).sum(axis=0) % 2 * 255
+    board = numpy.pad(numpy.kron(squares, numpy.ones((30, 30))), 40, constant_values=255)
+    board = board.astype(numpy.uint8)
+    blank = numpy.full_like(board, 128)
+    for image, number in (
+        (blank, 0),
+        (board, 1),
+        (numpy.hstack([board, board]), 2),
+    ):
+        assert len(detect_checkerboards(image, 8, 6, recursive=True)) == number

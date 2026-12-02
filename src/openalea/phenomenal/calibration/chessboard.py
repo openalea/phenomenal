@@ -62,11 +62,11 @@ def detect_checkerboards(image, corners_w, corners_h, recursive=False, max_items
                 corners.append(_corners)
                 print(f'{corners_w}x{corners_h} checkerboard found (x{len(corners)})')
 
-            if recursive:
-                mask = numpy.zeros_like(image)
-                contour = _contour(_corners, corners_w=corners_w, corners_h=corners_h)
-                cv2.fillPoly(mask, pts=[contour], color=255)
-                image = cv2.bitwise_and(image, image, mask=cv2.bitwise_not(mask))
+                if recursive:
+                    mask = numpy.zeros_like(image)
+                    contour = _contour(_corners, corners_w=corners_w, corners_h=corners_h)
+                    cv2.fillPoly(mask, pts=[contour], color=255)
+                    image = cv2.bitwise_and(image, image, mask=cv2.bitwise_not(mask))
 
         except cv2.error:
             found = False
