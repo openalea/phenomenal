@@ -153,3 +153,19 @@ if __name__ == "__main__":
         if func_name.startswith("test_"):
             print("{func_name}".format(func_name=func_name))
             eval(func_name)()
+
+
+def test_single_point_projection():
+    """A single 3D point projects to (u, v), an array of points to one row each"""
+    from openalea.phenomenal.calibration.object import CalibrationCamera
+    camera = CalibrationCamera()
+    camera._width_image, camera._height_image = 2056, 2454
+    camera._focal_length_x, camera._aspect_ratio = 4000., 1.
+    pts = numpy.array([[10., 20., 1000.], [0., 0., 500.]])
+    many = camera.pixel_coordinates(pts, 2056, 2454, 4000., 1.)
+    assert many.shape == (2, 2)
+    one = camera.pixel_coordinates(pts[0], 2056, 2454, 4000., 1.)
+    assert one.shape == (2,)
+    numpy.testing.assert_allclose(one, many[0])
+    assert camera.pixel_coordinates(pts[0], 2056, 2454, 4000., 1., depth=True).shape == (3,)
+    u, v = one  # unpacks, as before 1.10
