@@ -558,6 +558,37 @@ class CalibrationSetup:
 
         return cams, targs, reference_camera, self.clockwise
 
+    @staticmethod
+    def estimate_layout(calibration):
+        """Find the layout of a calibrated system (inverse of the setup of a Calibrator)
+
+        Args:
+            calibration: a Calibration
+
+        Returns:
+            a {'south_camera': camera_id, 'cameras': {camera_id: {'inclination', 'distance', 'rotation_to_south'}, ...},
+            'targets': {target_id: {'inclination', 'rotation_to_south'}, ...}} dict, with the definitions of Calibrator.
+            Distances are from the cameras to the axis of rotation, at the mean height of the targets
+        """
+        def rotation_to_south(vector):
+            azimuth = numpy.degrees(numpy.arctan2(vector[1], vector[0]))
+            return float((-90 - azimuth) * (-1 if calibration.clockwise else 1) % 360)
+
+        center = (0, 0, numpy.mean([t._pos_z for t in calibration._targets.values()]))
+        cameras, targets = {}, {}
+        for camera_id, camera in calibration._cameras.items():
+            _, down, sight = camera.get_frame().rotation_to_local()
+            # side of the camera: from where it looks and, for a camera above the turntable, where image bottom is
+            rotation = 0. if camera_id == calibration.reference_camera else rotation_to_south(down - sight)
+            cameras[camera_id] = dict(inclination=float(angle3(-sight, (0, 0, 1))),
+                                      distance=float(camera.distance_to(center)),
+                                      rotation_to_south=rotation)
+        for target_id, target in calibration._targets.items():
+            normal = target.get_frame().axis(2)
+            targets[target_id] = dict(inclination=float(angle3(normal, (0, 0, 1))),
+                                      rotation_to_south=rotation_to_south(normal))
+        return dict(south_camera=calibration.reference_camera, cameras=cameras, targets=targets)
+
     def alpha(self, rotation):
         angle = numpy.radians(rotation)
         if self.clockwise:

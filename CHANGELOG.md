@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Scene.get_actor_from_polylines`, `Scene.add_actor_from_polylines` and `show_polylines` to display polylines with VTK.
 * `read_pointcloud` to load the point positions of a text file.
 * A `depth` option on `get_projection`, to get (u, v, depth) coordinates.
+* `CalibrationSetup.estimate_layout` finds the layout expected by `Calibrator` (inclinations, distances, rotations to south) from a calibration.
 * `CalibrationFrame.set_frame` (inverse of `get_frame`) and `Frame.global_frame`.
 
 ### Changed
