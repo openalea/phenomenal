@@ -75,6 +75,24 @@ if __name__ == "__main__":
             eval(func_name)()
 
 
+def test_corner_orders():
+    chessboard = phm_calib.Chessboard(50, (3, 2))
+    same, turned = chessboard.corner_orders()
+    assert same.tolist() == [0, 1, 2, 3, 4, 5]
+    assert turned.tolist() == [5, 4, 3, 2, 1, 0]
+    assert len(phm_calib.Chessboard(50, (3, 3)).corner_orders()) == 4
+
+
+def test_front_corners():
+    chessboard = phm_calib.Chessboard(50, (3, 2))
+    corners = numpy.array([(u, v) for v in (0, 10) for u in (0, 10, 20)])
+    mirrored = corners[[2, 1, 0, 5, 4, 3]]
+    for detected in (corners, mirrored, mirrored.reshape(-1, 1, 2)):
+        numpy.testing.assert_array_equal(chessboard.front_corners(detected), corners)
+    # a half turn is not a mirror
+    numpy.testing.assert_array_equal(chessboard.front_corners(corners[::-1]), corners[::-1])
+
+
 def test_detect_checkerboards_recursive():
     from openalea.phenomenal.calibration.chessboard import detect_checkerboards
 
