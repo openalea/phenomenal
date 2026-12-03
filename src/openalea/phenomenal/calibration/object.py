@@ -377,6 +377,25 @@ class Calibration(object):
                       (-numpy.sin(alpha), numpy.cos(alpha), 0),
                       (0, 0, 1)])
 
+    @staticmethod
+    def turntable_points(points, rotations, angle_factor=1, clockwise=True):
+        """Coordinates of points of the turntable after several rotations, in the world native frame
+
+        Args:
+            points: an array of points (n, 3), positioned in the world native frame for a null rotation
+            rotations, angle_factor, clockwise: see turntable_frame
+
+        Returns:
+            an array of points (number of rotations, n, 3)
+        """
+        points = numpy.asarray(points)
+        alpha = numpy.radians(numpy.asarray(rotations, dtype=float) * angle_factor)[:, None]
+        if clockwise:
+            alpha = -alpha
+        c, s = numpy.cos(alpha), numpy.sin(alpha)
+        x, y, z = points.T
+        return numpy.stack([c * x - s * y, s * x + c * y, numpy.broadcast_to(z, (len(alpha), len(z)))], axis=-1)
+
     def get_turntable_frame(self, rotation):
         return self.turntable_frame(rotation, self.angle_factor, self.clockwise)
 
