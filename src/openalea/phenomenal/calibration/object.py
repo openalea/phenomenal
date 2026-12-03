@@ -6,7 +6,7 @@ import math
 from copy import deepcopy
 import numpy
 
-from .transformations import rotation_matrix, concatenate_matrices
+from .transformations import rotation_matrix, concatenate_matrices, euler_from_matrix
 from .frame import Frame, x_axis, y_axis, z_axis
 
 # ==============================================================================
@@ -86,6 +86,11 @@ class CalibrationFrame(object):
 
     def get_frame(self):
         return self.frame(self._pos_x, self._pos_y, self._pos_z, self._rot_x, self._rot_y, self._rot_z)
+
+    def set_frame(self, frame):
+        """Set position and rotations from a Frame (inverse of get_frame)"""
+        self._pos_x, self._pos_y, self._pos_z = (float(x) for x in frame.origin())
+        self._rot_x, self._rot_y, self._rot_z = (float(a) for a in euler_from_matrix(frame.rotation_to_global()))
 
     def get_extrinsic(self):
         extrinsic = numpy.identity(4)

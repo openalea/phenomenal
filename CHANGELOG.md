@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Scene.get_actor_from_polylines`, `Scene.add_actor_from_polylines` and `show_polylines` to display polylines with VTK.
 * `read_pointcloud` to load the point positions of a text file.
 * A `depth` option on `get_projection`, to get (u, v, depth) coordinates.
+* `CalibrationFrame.set_frame` (inverse of `get_frame`) and `Frame.global_frame`.
 
 ### Changed
 * The documentation shows the 3D views of the notebooks (`display.notebook`, k3d) as k3d snapshots, through the `openalea.widgets.sphinx` extension: k3d 3 widgets cannot show in static pages. The notebooks and `display.notebook` are unchanged, and show k3d widgets in Jupyter.
