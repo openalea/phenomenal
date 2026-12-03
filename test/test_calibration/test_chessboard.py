@@ -105,4 +105,5 @@ def test_detect_checkerboards_recursive():
         (board, 1),
         (numpy.hstack([board, board]), 2),
     ):
-        assert len(detect_checkerboards(image, 8, 6, recursive=True)) == number
+        found = detect_checkerboards(image, 8, 6, recursive=True)
+        assert [corners.shape for corners in found] == [(48, 1, 2)] * number

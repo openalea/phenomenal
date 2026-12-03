@@ -55,6 +55,8 @@ def detect_checkerboards(image, corners_w, corners_h, recursive=False, max_items
                       cv2.CALIB_CB_NORMALIZE_IMAGE)
 
             if found:
+                # (n, 2) with OpenCV 5, (n, 1, 2) before
+                _corners = _corners.reshape(-1, 1, 2)
                 cv2.cornerSubPix(
                     image, _corners, (11, 11), (-1, -1),
                     criteria=(cv2.TERM_CRITERIA_EPS +
