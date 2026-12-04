@@ -73,3 +73,37 @@ if __name__ == "__main__":
         if func_name.startswith("test_"):
             print("{func_name}".format(func_name=func_name))
             eval(func_name)()
+
+
+def test_corner_orders():
+    chessboard = phm_calib.Chessboard(50, (3, 2))
+    same, turned = chessboard.corner_orders()
+    assert same.tolist() == [0, 1, 2, 3, 4, 5]
+    assert turned.tolist() == [5, 4, 3, 2, 1, 0]
+    assert len(phm_calib.Chessboard(50, (3, 3)).corner_orders()) == 4
+
+
+def test_front_corners():
+    chessboard = phm_calib.Chessboard(50, (3, 2))
+    corners = numpy.array([(u, v) for v in (0, 10) for u in (0, 10, 20)])
+    mirrored = corners[[2, 1, 0, 5, 4, 3]]
+    for detected in (corners, mirrored, mirrored.reshape(-1, 1, 2)):
+        numpy.testing.assert_array_equal(chessboard.front_corners(detected), corners)
+    # a half turn is not a mirror
+    numpy.testing.assert_array_equal(chessboard.front_corners(corners[::-1]), corners[::-1])
+
+
+def test_detect_checkerboards_recursive():
+    from openalea.phenomenal.calibration.chessboard import detect_checkerboards
+
+    squares = numpy.indices((7, 9)).sum(axis=0) % 2 * 255
+    board = numpy.pad(numpy.kron(squares, numpy.ones((30, 30))), 40, constant_values=255)
+    board = board.astype(numpy.uint8)
+    blank = numpy.full_like(board, 128)
+    for image, number in (
+        (blank, 0),
+        (board, 1),
+        (numpy.hstack([board, board]), 2),
+    ):
+        found = detect_checkerboards(image, 8, 6, recursive=True)
+        assert [corners.shape for corners in found] == [(48, 1, 2)] * number

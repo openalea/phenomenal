@@ -33,4 +33,6 @@ def test_calibrate():
     calibrator.load_image_points(image_points)
     calibration = calibrator.calibrate()
     assert "side" in calibration._cameras
-    assert (round(calibration.calibration_statistics["mean_error"], 2)) == 0.12
+    assert (round(calibration.calibration_statistics["mean_error"], 3)) == 0.105
+    # distance found with more images and the top camera: 5446
+    assert abs(calibration._cameras["side"].distance_to_origin - 5446) < 100

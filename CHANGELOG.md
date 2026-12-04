@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Scene.get_actor_from_polylines`, `Scene.add_actor_from_polylines` and `show_polylines` to display polylines with VTK.
 * `read_pointcloud` to load the point positions of a text file.
 * A `depth` option on `get_projection`, to get (u, v, depth) coordinates.
+* `CalibrationSetup.estimate_layout` finds the layout expected by `Calibrator` (inclinations, distances, rotations to south) from a calibration.
+* `CalibrationFrame.set_frame` (inverse of `get_frame`) and `Frame.global_frame`.
 
 ### Changed
 * The documentation shows the 3D views of the notebooks (`display.notebook`, k3d) as k3d snapshots, through the `openalea.widgets.sphinx` extension: k3d 3 widgets cannot show in static pages. The notebooks and `display.notebook` are unchanged, and show k3d widgets in Jupyter.
@@ -19,11 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `read_image`, `write_image`, `show_image` and `show_images` use OpenCV and Matplotlib instead of PIL, and Pillow is no longer a direct dependency. Images are still RGB (or grayscale), and `read_image` keeps its `'RGB'` and `'L'` flags; without a flag it now returns a NumPy array instead of a PIL image, and it raises an error for an unknown flag or an unreadable file. Non-ASCII paths are supported.
 * `segment_reduction` is written in NumPy and uses less memory. The package has no more compiled code, and does not need a compiler to build.
 * Multi-view reconstruction filters voxels behind the camera plane, and needs projections with depth: use `get_projection(..., depth=True)`, as `as_image_views` does. Projections without depth raise a `ValueError`.
+* `CalibrationSolver.calibrate` uses a robust least squares fit instead of BFGS, and takes less than a second instead of 20 to 90 seconds on PhenoArch calibrations. BFGS stopped before convergence: with the same mean error on the corners (within 0.003 pixel), the focal length and distance of the side camera depended on the starting values, and projections 2 m above the pot could differ by 10 pixels or more. The result no longer depends on them. `verbose` prints one line per iteration.
 * `voxels_is_visible_in_image`: `inclusive` now defaults to `True`.
 * `get_bounding_box_voxel_projected` takes projected voxel corners (see `project_voxels`), and `integral_image_hits` no longer takes the image size.
 
 ### Fixed
 * The projections of `Calibration.get_projection` (and `CalibrationCamera.pixel_coordinates`) return `(u, v)` again for a single 3D point, instead of a `(1, 2)` array (since the `depth` option); an array of points still gives one row per point.
+* Chessboard detection works with OpenCV 5, that returns corners in an array of another shape: `Chessboard.detect_corners` (with `check_order`) and `detect_checkerboards` (with `recursive=True`) crashed.
+* `detect_checkerboards` with `recursive=True` crashed when an image had fewer than `max_items` chessboards.
 * `Display.screenshot`, and the `screenshot_filename` option of the `show_*` functions, with recent VTK versions.
 * `tolerant_reconstruction` and `multi_tolerant_reconstruction` crashed with their default `clear_outside`, which is now `True`.
 * `project_voxels_position_on_image` crashed on voxels whose visible part is a single line of pixels.

@@ -6,7 +6,7 @@ import math
 from copy import deepcopy
 import numpy
 
-from .transformations import rotation_matrix, concatenate_matrices
+from .transformations import rotation_matrix, concatenate_matrices, euler_from_matrix
 from .frame import Frame, x_axis, y_axis, z_axis
 
 # ==============================================================================
@@ -86,6 +86,11 @@ class CalibrationFrame(object):
 
     def get_frame(self):
         return self.frame(self._pos_x, self._pos_y, self._pos_z, self._rot_x, self._rot_y, self._rot_z)
+
+    def set_frame(self, frame):
+        """Set position and rotations from a Frame (inverse of get_frame)"""
+        self._pos_x, self._pos_y, self._pos_z = (float(x) for x in frame.origin())
+        self._rot_x, self._rot_y, self._rot_z = (float(a) for a in euler_from_matrix(frame.rotation_to_global()))
 
     def get_extrinsic(self):
         extrinsic = numpy.identity(4)
@@ -376,6 +381,25 @@ class Calibration(object):
         return Frame([(numpy.cos(alpha), numpy.sin(alpha), 0),
                       (-numpy.sin(alpha), numpy.cos(alpha), 0),
                       (0, 0, 1)])
+
+    @staticmethod
+    def turntable_points(points, rotations, angle_factor=1, clockwise=True):
+        """Coordinates of points of the turntable after several rotations, in the world native frame
+
+        Args:
+            points: an array of points (n, 3), positioned in the world native frame for a null rotation
+            rotations, angle_factor, clockwise: see turntable_frame
+
+        Returns:
+            an array of points (number of rotations, n, 3)
+        """
+        points = numpy.asarray(points)
+        alpha = numpy.radians(numpy.asarray(rotations, dtype=float) * angle_factor)[:, None]
+        if clockwise:
+            alpha = -alpha
+        c, s = numpy.cos(alpha), numpy.sin(alpha)
+        x, y, z = points.T
+        return numpy.stack([c * x - s * y, s * x + c * y, numpy.broadcast_to(z, (len(alpha), len(z)))], axis=-1)
 
     def get_turntable_frame(self, rotation):
         return self.turntable_frame(rotation, self.angle_factor, self.clockwise)
