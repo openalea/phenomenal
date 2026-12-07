@@ -1072,6 +1072,9 @@ class CalibrationSolver(Calibration):
                 camera (see obliquities): images of targets seen more obliquely are not used, as their corners are less
                 precise. They are listed in `oblique`. The angles are computed from a first fit on all the images,
                 then again after each fit without the oblique images, until the images used do not change.
+                Experimental: on real calibrations, limits of 55 to 75 degrees did not improve the result, and
+                excluding many images can leave a camera or a target poorly constrained and make the fit diverge.
+                Check the error and `oblique` when using it.
 
         Returns:
             the mean calibration reprojection error (pixels)
