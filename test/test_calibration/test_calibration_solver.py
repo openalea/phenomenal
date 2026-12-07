@@ -199,3 +199,23 @@ def test_max_obliquity():
     # without the limit, all images are used again
     fitted.calibrate(verbose=False)
     assert fitted.oblique == []
+
+
+def test_max_error():
+    """Images whose corners are shifted (a poor detection) are not used"""
+    calibration = setup()
+    points = image_points(calibration, step=6)
+    shifted = [(c, t, next(iter(views))) for c, t in (("side", "blue"), ("top", "red"))
+               for views in [points[c][t]]]
+    for c, t, r in shifted:
+        points[c][t][r] = points[c][t][r] + (3, 0)
+    fitted = solver(calibration, points)
+    fitted.calibrate(verbose=False, max_error=1)
+    assert fitted.imprecise == sorted(shifted)
+    errors = fitted.image_errors()
+    assert all(errors[c][t][r] > 2.5 for c, t, r in shifted)
+    assert max(e for c, targets in errors.items() for t, views in targets.items()
+               for r, e in views.items() if (c, t, r) not in shifted) < 1
+    check(fitted, calibration)
+    fitted.calibrate(verbose=False)
+    assert fitted.imprecise == []

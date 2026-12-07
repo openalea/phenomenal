@@ -723,6 +723,7 @@ class CalibrationSolver(Calibration):
         self._image_points = {}
         self._nb_image_points = 0
         self.oblique = []  # (camera, target, rotation) of the images not used, see calibrate
+        self.imprecise = []  # idem
 
         self.set_values(image_points= image_points)
 
@@ -746,8 +747,8 @@ class CalibrationSolver(Calibration):
         self._count_points()
 
     def _used_points(self, camera, target):
-        """{rotation: image points} of a target on the images of a camera, without the oblique ones"""
-        excluded = {r for c, t, r in self.oblique if c == camera and t == target}
+        """{rotation: image points} of a target on the images of a camera, without the oblique or imprecise ones"""
+        excluded = {r for c, t, r in self.oblique + self.imprecise if c == camera and t == target}
         return {r: uv for r, uv in self._image_points[camera][target].items() if r not in excluded}
 
     def _count_points(self):
@@ -781,6 +782,28 @@ class CalibrationSolver(Calibration):
                     sight = (eye - centre) / numpy.linalg.norm(eye - centre)
                     angles[camera][target][rotation] = float(numpy.degrees(numpy.arccos(min(1, abs(normal @ sight)))))
         return angles
+
+    def image_errors(self):
+        """Mean distances (pixels) between the image points and the projections of the target points, image by image
+
+        Returns:
+            a {camera_id: {target_id: {rotation: distance, ...}, ...}, ...} dict, for all the image points
+        """
+        errors = {}
+        for camera, targets in self._image_points.items():
+            errors[camera] = {}
+            for target, views in targets.items():
+                if target == 'world':
+                    continue
+                errors[camera][target] = {
+                    rotation: float(numpy.linalg.norm(self.get_target_projected(camera, target, rotation)
+                                                      - numpy.reshape(uv, (-1, 2)), axis=1).mean())
+                    for rotation, uv in views.items()}
+        return errors
+
+    def _imprecise_views(self, max_error):
+        return sorted((c, t, r) for c, targets in self.image_errors().items() for t, views in targets.items()
+                      for r, error in views.items() if error > max_error)
 
     def _oblique_views(self, max_obliquity):
         return sorted((c, t, r) for c, targets in self.obliquities().items() for t, views in targets.items()
@@ -1052,12 +1075,13 @@ class CalibrationSolver(Calibration):
             stats[id_camera] = {'distance to origin': d_origin,
                                 'pixel_size': pixel_size,
                                 'target_images': calibration_images,
-                                'oblique_images': sum(1 for c, _, _ in self.oblique if c == id_camera)}
+                                'oblique_images': sum(1 for c, _, _ in self.oblique if c == id_camera),
+                                'imprecise_images': sum(1 for c, _, _ in self.imprecise if c == id_camera)}
         return stats
 
 
     def calibrate(self, fit_angle_factor=True, fit_aspect_ratio=True, fit_reference_camera=True, fit_targets=True, fit_cameras=True,
-                  verbose=True, max_iterations=None, max_obliquity=None):
+                  verbose=True, max_iterations=None, max_obliquity=None, max_error=None):
         """Optimise the cameras and targets parameters to minimise the distance between
        observed image points and projections on images of target points
 
@@ -1075,21 +1099,25 @@ class CalibrationSolver(Calibration):
                 Experimental: on real calibrations, limits of 55 to 75 degrees did not improve the result, and
                 excluding many images can leave a camera or a target poorly constrained and make the fit diverge.
                 Check the error and `oblique` when using it.
+            max_error: if given, maximal mean distance (pixels) between the image points of a target on an image and
+                their projections: images further away are not used (a poor detection, or an imprecise rotation). They
+                are listed in `imprecise`, and found as the oblique ones, from a first fit on all the images.
 
         Returns:
             the mean calibration reprojection error (pixels)
         """
-        self.oblique = []  # the start may be far: the first fit uses all images
+        self.oblique, self.imprecise = [], []  # the start may be far: the first fit uses all images
         self._count_points()
         for attempt in range(4):
             error = self._calibrate(fit_angle_factor, fit_aspect_ratio, fit_reference_camera, fit_targets, fit_cameras,
                                     verbose, max_iterations)
-            if max_obliquity is None:
+            if max_obliquity is None and max_error is None:
                 break
-            oblique = self._oblique_views(max_obliquity)
-            if oblique == self.oblique or attempt == 3:  # the images used are those of the last fit
-                break
-            self.oblique = oblique
+            oblique = [] if max_obliquity is None else self._oblique_views(max_obliquity)
+            imprecise = [] if max_error is None else self._imprecise_views(max_error)
+            if (oblique, imprecise) == (self.oblique, self.imprecise) or attempt == 3:
+                break  # the images used are those of the last fit
+            self.oblique, self.imprecise = oblique, imprecise
             self._count_points()
         return error
 
