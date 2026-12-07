@@ -59,3 +59,22 @@ def image_points(calibration, step=6, noise=0.2, seed=0):
                     uv = calibration.get_target_projected(camera, target, rotation)
                     views[rotation] = uv + rng.normal(0, noise, uv.shape)
     return points
+
+
+def top_alone(offset=0):
+    """The top camera alone, at offset (mm) from the axis, that is the reference of its world frame (image
+    convention): its altitude is z = 0"""
+    calibration = setup()
+    top = calibration._cameras["top"]
+    top._pos_x, top._pos_y = offset, 0
+    height = top._pos_z
+    top._pos_z = 0
+    for target in calibration._targets.values():
+        target._pos_z -= height
+    return Calibration(
+        cameras={"top": top},
+        targets=calibration._targets,
+        target_points=calibration._targets_points,
+        reference_camera="top",
+        frame_convention="image",
+    )

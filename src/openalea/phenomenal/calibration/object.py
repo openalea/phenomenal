@@ -258,9 +258,29 @@ class CalibrationCamera(CalibrationFrame):
 
 
 class Calibration(object):
-    """A class for calibrated rotation system"""
+    """A class for calibrated rotation system
+
+    The world 3D coordinates are natively expressed in a frame defined by the axis of rotation and a reference
+    camera:
+        - the axis of rotation, oriented toward the sky, is the world Z+;
+        - the altitude of the reference camera is Z=0;
+        - the rotation of the frame around the axis is given by `frame_convention`:
+            - 'position' (default): the reference camera is at (0, -distance, 0), that is the vertical plane
+              containing the camera and the axis is the YZ plane, Y+ pointing from the camera to the axis. It is
+              not defined for a camera on the axis;
+            - 'image': for a camera close to the axis, such as a camera above the turntable. The X axis of the
+              camera (along the width of its images) is in the XZ plane, pointing to X+: for a camera looking
+              downwards, the bottom of its images is towards Y-. The camera is at (x, y, 0).
+    """
+
+    FRAME_CONVENTIONS = ('position', 'image')
+
     def __init__(self,angle_factor=1, targets=None, cameras=None, target_points=None,
-                 reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None):
+                 reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None,
+                 frame_convention='position'):
+        if frame_convention not in self.FRAME_CONVENTIONS:
+            raise ValueError(f'unknown frame_convention: {frame_convention}')
+        self.frame_convention = frame_convention
         self.angle_factor = angle_factor
         self._targets = {}
         self._targets_points = {}
@@ -291,7 +311,8 @@ class Calibration(object):
         out = 'Calibration:\n\n'
 
         out += 'Angle factor : ' + str(self.angle_factor) + '\n'
-        out += 'Clockwise rotation : ' + str(self.clockwise) + '\n\n'
+        out += 'Clockwise rotation : ' + str(self.clockwise) + '\n'
+        out += 'Frame convention : ' + self.frame_convention + '\n\n'
 
         for id_camera, camera in self._cameras.items():
             out += 'Camera {}'.format(id_camera)
@@ -311,6 +332,8 @@ class Calibration(object):
         save_class['angle_factor'] = self.angle_factor
         save_class['clockwise'] = self.clockwise
         save_class['reference_camera'] = self.reference_camera
+        if self.frame_convention != 'position':  # files of the position convention are unchanged
+            save_class['frame_convention'] = self.frame_convention
         save_class['cameras_parameters'] = {id_camera: camera.to_json() for id_camera, camera in self._cameras.items()}
         save_class['targets_parameters'] = {id_target: t.to_json() for id_target, t in self._targets.items()}
 
@@ -336,6 +359,7 @@ class Calibration(object):
         c.angle_factor = save_class['angle_factor']
         c.clockwise = save_class['clockwise']
         c.reference_camera = save_class['reference_camera']
+        c.frame_convention = save_class.get('frame_convention', 'position')
         if 'calibration_statistics' in save_class:
             c.calibration_statistics = save_class['calibration_statistics']
         if 'frames' in save_class:
@@ -348,6 +372,32 @@ class Calibration(object):
         with open(filename, 'r') as input_file:
             save_class = json.load(input_file)
         return Calibration.from_dict(save_class)
+
+    def set_frame_convention(self, convention):
+        """Express the calibration in the native frame of another convention (see Calibration)
+
+        The frame turns around the axis of rotation: cameras, targets and user-defined frames are moved
+        accordingly, and the projections of the points of the turntable are unchanged.
+        """
+        if convention not in self.FRAME_CONVENTIONS:
+            raise ValueError(f'unknown frame_convention: {convention}')
+        camera = self._cameras[self.reference_camera].get_frame()
+        if convention == 'position':
+            x, y, _ = camera.origin()
+            if numpy.hypot(x, y) < 1e-9:
+                raise ValueError('the reference camera is on the axis: use the image convention')
+            angle = -numpy.pi / 2 - numpy.arctan2(y, x)  # brings the camera to Y-
+        else:
+            ux, uy, _ = camera.axis(0)
+            if numpy.hypot(ux, uy) < 1e-9:
+                raise ValueError('the width of the images of the reference camera is along the axis')
+            angle = -numpy.arctan2(uy, ux)  # brings the X axis of the camera in the XZ plane, towards X+
+        c, s = numpy.cos(angle), numpy.sin(angle)
+        # the current frame, seen from the new one: global_frame turns items by angle around Z
+        turn = Frame([(c, s, 0), (-s, c, 0), (0, 0, 1)])
+        for item in list(self._cameras.values()) + list(self._targets.values()) + list(self.frames.values()):
+            item.set_frame(turn.global_frame(item.get_frame()))
+        self.frame_convention = convention
 
 
     def get_frame(self, frame='native'):
