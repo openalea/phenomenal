@@ -11,6 +11,8 @@
 where a target is rotating instead of a plant in the image acquisition system.
 """
 # ==============================================================================
+import json
+
 import numpy
 import scipy.optimize
 import cv2
@@ -669,6 +671,12 @@ class CalibrationSetup:
         return c
 
 
+def _number(text):
+    """A rotation saved as a JSON key"""
+    value = float(text)
+    return int(value) if value.is_integer() else value
+
+
 class CalibrationSolver(Calibration):
     """A class for calibration of multi-views imaging systems (fixed cameras, rotating targets)
 
@@ -825,7 +833,40 @@ class CalibrationSolver(Calibration):
         if 'frames' in save_class:
             c.frames = {id_frame: CalibrationFrame.from_json(pars)
                              for id_frame, pars in save_class['frames'].items()}
+        if 'target_points' in save_class:
+            c._targets_points = {k: numpy.array(v) for k, v in save_class['target_points'].items()}
+        if 'image_points' in save_class:
+            c._image_points = {camera: {target: {_number(r): numpy.array(uv) for r, uv in views.items()}
+                                        for target, views in targets.items()}
+                               for camera, targets in save_class['image_points'].items()}
+        # the keys of the targets are strings in JSON
+        c.oblique = [(camera, str(target), r) for camera, target, r in save_class.get('oblique', [])]
+        c.imprecise = [(camera, str(target), r) for camera, target, r in save_class.get('imprecise', [])]
+        c._count_points()
         return c
+
+    def to_dict(self):
+        """The calibration, with the points it is fitted on (see CalibrationSolver.load)
+
+        Returns:
+            the dict of Calibration.to_dict, with the target points, the image points and the images not used
+            (oblique and imprecise)
+        """
+        save_class = super().to_dict()
+        save_class['target_points'] = {k: numpy.asarray(v).tolist() for k, v in self._targets_points.items()}
+        save_class['image_points'] = {
+            camera: {target: {str(r): numpy.asarray(uv).tolist() for r, uv in views.items()}
+                     for target, views in targets.items()}
+            for camera, targets in self._image_points.items()}
+        save_class['oblique'] = [list(x) for x in self.oblique]
+        save_class['imprecise'] = [list(x) for x in self.imprecise]
+        return save_class
+
+    @staticmethod
+    def load(filename):
+        """A CalibrationSolver saved with dump, with its points"""
+        with open(filename, 'r') as input_file:
+            return CalibrationSolver.from_dict(json.load(input_file))
 
     # position and rotations of the reference camera: fitted, and fixed by the definition of the world frame
     _REFERENCE_PARAMETERS = {

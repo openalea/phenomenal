@@ -327,7 +327,8 @@ class Calibration(object):
 
         return out
 
-    def dump(self, filename):
+    def to_dict(self):
+        """The calibration as a dict of JSON types (see dump and from_dict)"""
         save_class = dict()
         save_class['angle_factor'] = self.angle_factor
         save_class['clockwise'] = self.clockwise
@@ -342,9 +343,11 @@ class Calibration(object):
 
         if len(self.frames) > 0:
             save_class['frames'] = {id_frame: frame.to_json() for id_frame, frame in self.frames.items()}
+        return save_class
 
+    def dump(self, filename):
         with open(filename, 'w') as output_file:
-            json.dump(save_class, output_file,
+            json.dump(self.to_dict(), output_file,
                       sort_keys=True,
                       indent=4,
                       separators=(',', ': '))

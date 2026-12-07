@@ -219,3 +219,26 @@ def test_max_error():
     check(fitted, calibration)
     fitted.calibrate(verbose=False)
     assert fitted.imprecise == []
+
+
+def test_dump_load(tmp_path):
+    """A solver is saved with the points it is fitted on"""
+    calibration = setup()
+    points = image_points(calibration, step=6)
+    first = next(iter(points["side"]["blue"]))
+    points["side"]["blue"][first] = points["side"]["blue"][first] + (3, 0)
+    fitted = solver(calibration, points)
+    error = fitted.calibrate(verbose=False, max_error=1)
+    assert fitted.imprecise == [("side", "blue", first)]
+    fitted.dump(tmp_path / "solver.json")
+    again = CalibrationSolver.load(tmp_path / "solver.json")
+    # target keys become strings in JSON
+    assert again.imprecise == [(c, str(t), r) for c, t, r in fitted.imprecise]
+    assert again._nb_image_points == fitted._nb_image_points
+    assert again.calibration_error()[1] == pytest.approx(error)
+    for camera, targets in fitted._image_points.items():
+        for target, views in targets.items():
+            for r, uv in views.items():
+                numpy.testing.assert_allclose(again._image_points[camera][str(target)][r], uv)
+    # a Calibration reads it too
+    assert Calibration.load(tmp_path / "solver.json")._cameras.keys() == fitted._cameras.keys()
