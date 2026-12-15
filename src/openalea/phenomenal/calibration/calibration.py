@@ -714,8 +714,8 @@ class CalibrationSolver(Calibration):
             frames (dict): a {frame_name: CalibrationFrame, ...} dict of user-defined frames positioned in world
             native frame specifying alternative coordinates systems
             frame_convention (str): how the reference camera defines the world native frame: 'position' (the
-                camera is at (0, -distance, 0)) or 'image' (for a camera close to the axis: the width of its images
-                is along X+). See Calibration. The starting positions should follow it (see set_frame_convention)
+                camera is at (0, -distance, 0), thus defines Y- from axis of rotation toward reference camera) or 'image' (for a camera close to the axis: the width of its images
+                is along X+, Y- is from axis of rotation toward the bottom of the reference camera image). See Calibration. The starting positions should follow it (see set_frame_convention)
 
         Details:
             Calibration allows finding position and parameters of cameras and targets and compute the projection
@@ -730,8 +730,8 @@ class CalibrationSolver(Calibration):
                          frames=frames, frame_convention=frame_convention)
         self._image_points = {}
         self._nb_image_points = 0
-        self.oblique = []  # (camera, target, rotation) of the images not used, see calibrate
-        self.imprecise = []  # idem
+        self.oblique = []  # (camera, target, rotation) of the images not used because of too high obliquity, see calibrate
+        self.imprecise = []  # idem for images with too high imprecision of corner detection
 
         self.set_values(image_points= image_points)
 
@@ -1135,14 +1135,13 @@ class CalibrationSolver(Calibration):
             max_iterations: maximal number of iterations of the optimisation. By default, it stops when it has converged
             max_obliquity: if given, maximal angle (degrees) between the normal of a target and its direction to the
                 camera (see obliquities): images of targets seen more obliquely are not used, as their corners are less
-                precise. They are listed in `oblique`. The angles are computed from a first fit on all the images,
-                then again after each fit without the oblique images, until the images used do not change.
-                Experimental: on real calibrations, limits of 55 to 75 degrees did not improve the result, and
+                precise. They are listed in `oblique`.
+                Experimental: on real calibrations, limits of 55 to 75 degrees did not improve the result, but
                 excluding many images can leave a camera or a target poorly constrained and make the fit diverge.
                 Check the error and `oblique` when using it.
             max_error: if given, maximal mean distance (pixels) between the image points of a target on an image and
-                their projections: images further away are not used (a poor detection, or an imprecise rotation). They
-                are listed in `imprecise`, and found as the oblique ones, from a first fit on all the images.
+                their calibrated projections: images further away will be excluded. They
+                are listed in `imprecise.
 
         Returns:
             the mean calibration reprojection error (pixels)

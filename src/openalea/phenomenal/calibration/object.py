@@ -264,13 +264,12 @@ class Calibration(object):
     camera:
         - the axis of rotation, oriented toward the sky, is the world Z+;
         - the altitude of the reference camera is Z=0;
-        - the rotation of the frame around the axis is given by `frame_convention`:
-            - 'position' (default): the reference camera is at (0, -distance, 0), that is the vertical plane
-              containing the camera and the axis is the YZ plane, Y+ pointing from the camera to the axis. It is
-              not defined for a camera on the axis;
-            - 'image': for a camera close to the axis, such as a camera above the turntable. The X axis of the
-              camera (along the width of its images) is in the XZ plane, pointing to X+: for a camera looking
-              downwards, the bottom of its images is towards Y-. The camera is at (x, y, 0).
+        - the rotation of the XY frame around the axis is given by `frame_convention`:
+            - 'position' (default): the reference camera is at (0, -distance, 0), that is the horizontal plane
+              containing the camera and the origin is the XY plane, Y+ pointing from the camera to origin. It is
+              undefined for a camera positioned on the axis;
+            - 'image': The X axis of the reference camera (along the width of its images, from left to right) defines X+:
+               for a camera placed on the axis of rotation looking downwards, the bottom of its images is towards Y-.
     """
 
     FRAME_CONVENTIONS = ('position', 'image')
