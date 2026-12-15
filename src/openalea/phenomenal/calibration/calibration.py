@@ -558,6 +558,37 @@ class CalibrationSetup:
 
         return cams, targs, reference_camera, self.clockwise
 
+    @staticmethod
+    def estimate_layout(calibration):
+        """Find the layout of a calibrated system (inverse of the setup of a Calibrator)
+
+        Args:
+            calibration: a Calibration
+
+        Returns:
+            a {'south_camera': camera_id, 'cameras': {camera_id: {'inclination', 'distance', 'rotation_to_south'}, ...},
+            'targets': {target_id: {'inclination', 'rotation_to_south'}, ...}} dict, with the definitions of Calibrator.
+            Distances are from the cameras to the axis of rotation, at the mean height of the targets
+        """
+        def rotation_to_south(vector):
+            azimuth = numpy.degrees(numpy.arctan2(vector[1], vector[0]))
+            return float((-90 - azimuth) * (-1 if calibration.clockwise else 1) % 360)
+
+        center = (0, 0, numpy.mean([t._pos_z for t in calibration._targets.values()]))
+        cameras, targets = {}, {}
+        for camera_id, camera in calibration._cameras.items():
+            _, down, sight = camera.get_frame().rotation_to_local()
+            # side of the camera: from where it looks and, for a camera above the turntable, where image bottom is
+            rotation = 0. if camera_id == calibration.reference_camera else rotation_to_south(down - sight)
+            cameras[camera_id] = dict(inclination=float(angle3(-sight, (0, 0, 1))),
+                                      distance=float(camera.distance_to(center)),
+                                      rotation_to_south=rotation)
+        for target_id, target in calibration._targets.items():
+            normal = target.get_frame().axis(2)
+            targets[target_id] = dict(inclination=float(angle3(normal, (0, 0, 1))),
+                                      rotation_to_south=rotation_to_south(normal))
+        return dict(south_camera=calibration.reference_camera, cameras=cameras, targets=targets)
+
     def alpha(self, rotation):
         angle = numpy.radians(rotation)
         if self.clockwise:
@@ -639,7 +670,18 @@ class CalibrationSetup:
 
 
 class CalibrationSolver(Calibration):
-    """A class for calibration of multi-views imaging systems (fixed cameras, rotating targets)"""
+    """A class for calibration of multi-views imaging systems (fixed cameras, rotating targets)
+
+    Cameras and targets are fitted together, on all images (bundle adjustment [1]_). Images of rotating targets are
+    equivalent to those of cameras turning around fixed targets, as used in [2]_ to reconstruct objects filmed on a
+    turntable. Here the rotation angles are known, and the shape of the targets gives the scale.
+
+    References:
+        .. [1] Triggs, B., McLauchlan, P. F., Hartley, R. I., Fitzgibbon, A. W. (2000). Bundle adjustment - a modern
+           synthesis. Vision Algorithms: Theory and Practice, LNCS 1883, 298-372.
+        .. [2] Fitzgibbon, A. W., Cross, G., Zisserman, A. (1998). Automatic 3D model construction for turn-table
+           sequences. 3D Structure from Multiple Images of Large-Scale Environments, LNCS 1506, 155-170.
+    """
 
     def __init__(self, angle_factor=1, targets=None, cameras=None, target_points=None, image_points=None,
                  reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None):
@@ -749,7 +791,15 @@ class CalibrationSolver(Calibration):
 
         return turntable, ref_cam, targetss, camerass
 
-    def fit_errors(self, x0):
+    def fit_residuals(self, x0):
+        """Differences (pixels) between the projections of target points and the image points
+
+        Args:
+            x0: the parameters that are fitted (see get_parameters)
+
+        Returns:
+            a {(camera_id, target_id): array (number of images, number of points, 2) of (du, dv), ...} dict
+        """
 
         turntable, ref_cam, targets, cameras = self.split_parameters(x0)
 
@@ -805,7 +855,7 @@ class CalibrationSolver(Calibration):
                                                          _rot_x, _rot_y, _rot_z))
             camera_focals.append([_focal_length_x, _aspect_ratio])
 
-        err = {}
+        residuals = {}
         # cameras and image_points in the right order
         cams = []
         im_pts_cam = []
@@ -828,21 +878,33 @@ class CalibrationSolver(Calibration):
             _targets += [k for k in self._targets]
             im_pts_t = [im_pts_c[k] for k in _targets]
             for fr_target, t_pts, im_pts,t_name in zip(target_frames, target_points, im_pts_t, _targets):
-                for rotation, ref_pts in im_pts.items():
-                    fr_table = CalibrationSolver.turntable_frame(rotation, angle_factor, self.clockwise)
-                    target_pts = fr_table.global_point(fr_target.global_point(t_pts))
-                    _focal_length_x, _aspect_ratio = focals
-                    pts = CalibrationCamera.pixel_coordinates(fr_cam.local_point(target_pts),
-                                                              camera._width_image,
-                                                              camera._height_image,
-                                                              _focal_length_x,
-                                                              _aspect_ratio)
-                    err['_'.join([lab, t_name, str(rotation)])]=numpy.linalg.norm(numpy.array(pts) - ref_pts, axis=1).sum()
+                if len(im_pts) == 0:
+                    continue
+                target_pts = self.turntable_points(fr_target.global_point(t_pts), list(im_pts), angle_factor,
+                                                   self.clockwise)
+                _focal_length_x, _aspect_ratio = focals
+                pts = CalibrationCamera.pixel_coordinates(fr_cam.local_point(target_pts.reshape(-1, 3)),
+                                                          camera._width_image,
+                                                          camera._height_image,
+                                                          _focal_length_x,
+                                                          _aspect_ratio)
+                ref_pts = numpy.array(list(im_pts.values()))
+                residuals[lab, t_name] = pts.reshape(ref_pts.shape) - ref_pts
 
-        if self.verbose:
-            print(sum(err.values()))
+        return residuals
 
-        return err
+    def fit_errors(self, x0):
+        """Sum of the distances (pixels) between projections and image points, for each target on each image
+
+        Returns:
+            a {'camera_target_rotation': error, ...} dict
+        """
+        errors = {}
+        for (camera, target), residuals in self.fit_residuals(x0).items():
+            distances = numpy.linalg.norm(residuals, axis=2).sum(axis=1)
+            for rotation, error in zip(self._image_points[camera][target], distances):
+                errors[f'{camera}_{target}_{rotation}'] = error
+        return errors
 
     def fit_function(self, x0):
         err = self.fit_errors(x0)
@@ -872,13 +934,23 @@ class CalibrationSolver(Calibration):
                                    c._rot_x, c._rot_y, c._rot_z]
         return parameters
 
-    def find_parameters(self):
+    def find_parameters(self, max_iterations=None):
+        """Least squares fit of the parameters
 
-        start = self.get_parameters()
-        parameters = scipy.optimize.minimize(
-            self.fit_function,
+        The loss is quadratic for residuals below one pixel and linear above, to limit the effect of wrong image points.
+        """
+
+        def residuals(x0):
+            return numpy.concatenate([r.ravel() for r in self.fit_residuals(x0).values()])
+
+        start = numpy.array(self.get_parameters(), dtype=float)
+        parameters = scipy.optimize.least_squares(
+            residuals,
             start,
-            method='BFGS').x
+            x_scale='jac',
+            loss='soft_l1',
+            max_nfev=max_iterations,
+            verbose=2 if self.verbose else 0).x
 
         err = self.fit_function(parameters)
 
@@ -939,7 +1011,7 @@ class CalibrationSolver(Calibration):
 
 
     def calibrate(self, fit_angle_factor=True, fit_aspect_ratio=True, fit_reference_camera=True, fit_targets=True, fit_cameras=True,
-                  verbose=True):
+                  verbose=True, max_iterations=None):
         """Optimise the cameras and targets parameters to minimise the distance between
        observed image points and projections on images of target points
 
@@ -949,6 +1021,7 @@ class CalibrationSolver(Calibration):
             fit_targets: should target frame parameters be fitted ? (default True)
             fit_cameras: should other than reference camera parameters be fitted ? (default True)
             verbose: should total error be printed during optimisation (default True)
+            max_iterations: maximal number of iterations of the optimisation. By default, it stops when it has converged
 
         Returns:
             the mean calibration reprojection error (pixels)
@@ -960,7 +1033,7 @@ class CalibrationSolver(Calibration):
         self.fit_cameras = fit_cameras
         self.verbose = verbose
 
-        parameters = self.find_parameters()
+        parameters = self.find_parameters(max_iterations)
 
         turntable, ref_cam, target_pars, camera_pars = self.split_parameters(parameters)
 

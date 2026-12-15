@@ -159,6 +159,16 @@ class Frame:
         """
         return self.global_vec(point) + self._origin
 
+    def global_frame(self, frame):
+        """Frame in global coordinates, of a frame given in local coordinates
+
+        :Parameters:
+         `frame` (Frame) - a frame whose axes and origin are in the local frame
+
+        :Returns Type: Frame
+        """
+        return Frame(self.global_vec(frame._axes), self.global_point(frame._origin))
+
     def local_tensor(self, tensor):
         """Local coordinates of a global tensor
 

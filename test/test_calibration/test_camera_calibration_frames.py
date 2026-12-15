@@ -33,6 +33,25 @@ import numpy
 from openalea.phenomenal.calibration.object import CalibrationFrame, CalibrationCamera
 
 
+def test_set_frame():
+    """set_frame is the inverse of get_frame"""
+    start = CalibrationFrame.from_tuple((10.0, -20.0, 30.0, 0.5, -1.2, 2.5))
+    new = CalibrationFrame()
+    new.set_frame(start.get_frame())
+    numpy.testing.assert_allclose(list(vars(new).values()), list(vars(start).values()))
+
+
+def test_global_frame():
+    """a frame placed in a frame gives the same points as the two transformations"""
+    outer = CalibrationFrame.from_tuple((0, 0, 30, 0, 0, 2)).get_frame()
+    inner = CalibrationFrame.from_tuple((1, 2, 3, 0.1, 0.2, 0.3)).get_frame()
+    points = numpy.random.default_rng(0).normal(size=(5, 3))
+    numpy.testing.assert_allclose(
+        outer.global_frame(inner).global_point(points),
+        outer.global_point(inner.global_point(points)),
+    )
+
+
 def test_image_frame():
     """ "test pixel position from point expressed in camera frame coordinates"""
     w, h, fx, fy = 10, 10, 1, 1

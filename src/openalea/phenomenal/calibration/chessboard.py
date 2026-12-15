@@ -55,6 +55,8 @@ def detect_checkerboards(image, corners_w, corners_h, recursive=False, max_items
                       cv2.CALIB_CB_NORMALIZE_IMAGE)
 
             if found:
+                # (n, 2) with OpenCV 5, (n, 1, 2) before
+                _corners = _corners.reshape(-1, 1, 2)
                 cv2.cornerSubPix(
                     image, _corners, (11, 11), (-1, -1),
                     criteria=(cv2.TERM_CRITERIA_EPS +
@@ -62,11 +64,11 @@ def detect_checkerboards(image, corners_w, corners_h, recursive=False, max_items
                 corners.append(_corners)
                 print(f'{corners_w}x{corners_h} checkerboard found (x{len(corners)})')
 
-            if recursive:
-                mask = numpy.zeros_like(image)
-                contour = _contour(_corners, corners_w=corners_w, corners_h=corners_h)
-                cv2.fillPoly(mask, pts=[contour], color=255)
-                image = cv2.bitwise_and(image, image, mask=cv2.bitwise_not(mask))
+                if recursive:
+                    mask = numpy.zeros_like(image)
+                    contour = _contour(_corners, corners_w=corners_w, corners_h=corners_h)
+                    cv2.fillPoly(mask, pts=[contour], color=255)
+                    image = cv2.bitwise_and(image, image, mask=cv2.bitwise_not(mask))
 
         except cv2.error:
             found = False
@@ -318,6 +320,39 @@ class Chessboard(object):
             return image_points
         else:
             return image_points[::-1]
+
+    def corner_orders(self):
+        """The orders in which corners can be detected, if nothing is known on the position of the chessboard
+
+        See order_image_points to find the order using the facing angle.
+
+        Returns:
+            a list of index arrays: two for a rectangular chessboard, that can be detected from one end or from the
+            other, four for a square one. The first one is the identity
+        """
+        width, height = self.shape
+        index = numpy.arange(width * height).reshape(height, width)
+        turns = range(4) if width == height else (0, 2)
+        return [numpy.rot90(index, k).ravel() for k in turns]
+
+    def front_corners(self, corners):
+        """Detected corners, line by line and from left to right for an observer facing the chessboard
+
+        Detectors can also list them from right to left. The line that is first is not changed.
+
+        Args:
+            corners: pixel coordinates of the corners of the chessboard
+
+        Returns:
+            an array of (u, v)
+        """
+        width, height = self.shape
+        corners = numpy.asarray(corners, dtype=float).reshape(height, width, 2)
+        xu, xv = (corners[:, -1] - corners[:, 0]).mean(axis=0)
+        yu, yv = (corners[-1] - corners[0]).mean(axis=0)
+        if xu * yv - xv * yu < 0:
+            corners = corners[:, ::-1]
+        return corners.reshape(-1, 2)
 
     def check_order(self, check_only=False):
         """Re-order detected image points using facing angles"""
