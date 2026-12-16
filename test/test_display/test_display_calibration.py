@@ -1,0 +1,54 @@
+import matplotlib
+import numpy
+import pytest
+
+matplotlib.use("Agg")
+
+import openalea.phenomenal.display as phm_display
+
+
+def test_show_detections():
+    images = {"side": {0: numpy.zeros((40, 50, 3)), 3: numpy.zeros((40, 50, 3))},
+              "top": {0: numpy.zeros((50, 40))}}
+    corners = numpy.array([[10, 10], [20, 10], [10, 20], [20, 20]], dtype=float)
+    detections = {"side": {0: [corners, corners + 5], 3: []}, "top": {0: [corners.reshape(-1, 1, 2)]},
+                  "other": {0: [corners]}}
+
+    figure = phm_display.show_detections(images, detections)
+    titles = [ax.get_title() for ax in figure.axes if ax.get_title()]
+    assert titles == ["side, rotation 0: 2 chessboard(s)", "side, rotation 3: 0 chessboard(s)",
+                      "top, rotation 0: 1 chessboard(s)"]
+
+    figure = phm_display.show_detections(images, detections, views=[("top", 0)])
+    assert len(figure.axes) == 1
+
+    with pytest.raises(ValueError):
+        phm_display.show_detections(images, {"other": {0: [corners]}})
+    matplotlib.pyplot.close("all")
+
+
+def board_tracks():
+    from openalea.phenomenal.calibration import Board, BoardTracks
+
+    corners = numpy.array([[10, 10], [20, 10], [10, 20], [20, 20]], dtype=float)
+    tracked = BoardTracks([Board("south", (2, 2), 1), Board("north", (2, 2), 1)])
+    tracks = [{r: corners + r / 10 for r in (354, 357, 0, 3)}, {r: corners + 30 for r in (90, 93)}]
+    tracked.add_camera("side", (100, 80), 1000, tracks, [["south"], ["south", "north"]])
+    return tracked
+
+
+def test_show_identification():
+    ax = phm_display.show_identification(board_tracks(), "side")
+    assert [t.get_text() for t in ax.texts] == ["0: south", "1: ?"]
+    assert ax.get_ylim() == (80, 0)
+    ax = phm_display.show_identification(board_tracks(), "side", image=numpy.zeros((80, 100)))
+    assert len(ax.images) == 1
+    matplotlib.pyplot.close("all")
+
+
+def test_show_tracks():
+    ax = phm_display.show_tracks(board_tracks(), "side")
+    rotations = ax.lines[4].get_data_3d()[2]  # the centres of track 0, after its 4 views
+    numpy.testing.assert_allclose(rotations, [-6, -3, 0, 3])
+    assert [t.get_text() for t in ax.get_legend().get_texts()][0] == "track 0: 4 images, from 354 to 3 degrees"
+    matplotlib.pyplot.close("all")

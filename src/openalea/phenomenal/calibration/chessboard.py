@@ -16,7 +16,7 @@ import collections
 import os
 # ==============================================================================
 
-__all__ = ["Target", "Chessboard", "Chessboards"]
+__all__ = ["Target", "Chessboard", "Chessboards", "detect_checkerboards"]
 
 # ==============================================================================
 

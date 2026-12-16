@@ -18,17 +18,148 @@ Modules to display calibration result
 
 
 
+import math
+
 import cv2
+import numpy
 
 from matplotlib import pyplot as plt
+
+from .image import _imshow
 # ==============================================================================
 
 __all__ = [
+    "show_detections",
+    "show_identification",
+    "show_tracks",
     "show_image_with_chessboard_corners",
     "show_chessboard_3d_projection_on_image",
 ]
 
 # ==============================================================================
+
+
+def show_detections(images, detections, views=None, ncols=2, size=6):
+    """Show the chessboard corners found on images of cameras
+
+    Each chessboard is drawn as the line through its corners, in their order, with its first
+    corner as a yellow dot.
+
+    Parameters
+    ----------
+    images : dict
+        {camera: {rotation: image}}, as `openalea.phenomenal.data.chessboard_images` gives them
+    detections : dict
+        {camera: {rotation: [corners, ...]}}, the (u, v) corners of the chessboards found on each
+        image, as `openalea.phenomenal.calibration.detect_boards` gives them
+    views : list of (camera, rotation), optional
+        the images to show. By default, all the images of `detections` that are in `images`
+    ncols : int
+        number of images per row
+    size : float
+        width of each image in the figure (inches)
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    if views is None:
+        views = [(camera, rotation) for camera, found in detections.items()
+                 for rotation in found if rotation in images.get(camera, {})]
+    if not views:
+        raise ValueError("no image to show: no detection is on an image given")
+    ncols = min(ncols, len(views))
+    nrows = math.ceil(len(views) / ncols)
+    figure, axes = plt.subplots(nrows, ncols, figsize=(size * ncols, size * nrows), squeeze=False)
+    for ax in axes.flat[len(views):]:
+        ax.axis("off")
+    for ax, (camera, rotation) in zip(axes.flat, views):
+        found = detections.get(camera, {}).get(rotation, [])
+        _imshow(ax, images[camera][rotation])
+        for k, corners in enumerate(found):
+            corners = numpy.asarray(corners, dtype=float).reshape(-1, 2)
+            ax.plot(*corners.T, ".-", markersize=2, linewidth=0.7)
+            ax.plot(*corners[0], "o", color="yellow", markersize=4)
+        ax.set_title(f"{camera}, rotation {rotation}: {len(found)} chessboard(s)")
+        ax.axis("off")
+    figure.tight_layout()
+    return figure
+
+
+def show_identification(board_tracks, camera, image=None, ax=None):
+    """Show the path of each chessboard on the images of a camera, with its name
+
+    The path is that of the centre of the chessboard along its track, from one image to the next,
+    with a dot at the first image of the track and the name of the chessboard ("?" while it can
+    still be one of several).
+
+    Parameters
+    ----------
+    board_tracks : openalea.phenomenal.calibration.BoardTracks
+    camera : str
+    image : array, optional
+        an image of the camera, drawn below
+    ax : matplotlib Axes, optional
+
+    Returns
+    -------
+    the Axes
+    """
+    if ax is None:
+        ax = plt.figure().gca()
+    if image is not None:
+        _imshow(ax, image)
+    for k, (track, name) in enumerate(zip(board_tracks.tracks(camera), board_tracks.names(camera))):
+        centres = numpy.array([corners.mean(axis=0) for corners in track.values()])
+        line, = ax.plot(*centres.T, ".-", markersize=3, linewidth=0.5)
+        ax.plot(*centres[0], "o", color=line.get_color(), markersize=6)
+        ax.annotate(f"{k}: {name or '?'}", centres[0], color=line.get_color(), textcoords="offset points",
+                    xytext=(5, 5))
+    if image is None:
+        width, height = board_tracks.image_size(camera)
+        ax.set_xlim(0, width)
+        ax.set_ylim(height, 0)
+        ax.set_aspect("equal")
+    ax.set_title(f"{camera}: tracks (o: first image)")
+    return ax
+
+
+def show_tracks(board_tracks, camera, ax=None):
+    """Show the tracks of a camera in 3D: the corners on the images (u, v) along the rotation
+
+    The rotation acts as time: a track is a regular tube, and a gap, a jump or a kink tells a
+    missing image, a wrong detection or a wrong rotation. A track that goes on through 0 degrees
+    starts below 0.
+
+    Parameters
+    ----------
+    board_tracks : openalea.phenomenal.calibration.BoardTracks
+    camera : str
+    ax : matplotlib Axes3D, optional
+
+    Returns
+    -------
+    the Axes3D
+    """
+    if ax is None:
+        ax = plt.figure(figsize=(7, 6)).add_subplot(projection="3d")
+    for k, track in enumerate(board_tracks.tracks(camera)):
+        rotations = numpy.unwrap(list(track), period=360)  # in the order of the track: 357 then 360, not 0
+        if rotations[-1] >= 360:
+            rotations -= 360
+        for rotation, corners in zip(rotations, track.values()):
+            ax.plot(corners[:, 0], corners[:, 1], rotation, ".", color=f"C{k}", markersize=0.5)
+        centres = numpy.array([corners.mean(axis=0) for corners in track.values()])
+        first, last = list(track)[0], list(track)[-1]
+        ax.plot(*centres.T, rotations, "-", color=f"C{k}",
+                label=f"track {k}: {len(track)} images, from {first:g} to {last:g} degrees")
+    ax.invert_yaxis()  # v downwards, as on the images
+    ax.set_xlabel("u (pixels)")
+    ax.set_ylabel("v (pixels)")
+    ax.set_zlabel("rotation (degrees)")
+    ax.set_title(f"{camera}: tracks")
+    ax.legend(fontsize=8)
+    return ax
 
 
 def show_image_with_chessboard_corners(image, corners, name_windows=""):

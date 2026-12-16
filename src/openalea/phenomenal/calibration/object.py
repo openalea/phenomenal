@@ -13,7 +13,9 @@ from .frame import Frame, x_axis, y_axis, z_axis
 
 __all__ = ["Calibration",
            "OldCalibration",
-           "OldCalibrationCamera"]
+           "OldCalibrationCamera",
+           "Board",
+           "BoardTracks"]
 
 
 # ==============================================================================
@@ -882,3 +884,254 @@ class OldCalibration(object):
 
         return Calibration(angle_factor=angle_factor, cameras=cameras, targets=targets,
                                  clockwise_rotation=True, reference_camera='side')
+
+
+# ==============================================================================
+# chessboards on a turntable (the functions that use them are in the modules boards and turntable)
+
+
+def _rotation_key(rotation):
+    from .turntable import _rotation_key
+
+    return _rotation_key(rotation)
+
+
+DIRECTIONS = {
+    "top": (0, -1),
+    "bottom": (0, 1),
+    "left": (-1, 0),
+    "right": (1, 0),
+    "top-left": (-1, -1),
+    "top-right": (1, -1),
+    "bottom-left": (-1, 1),
+    "bottom-right": (1, 1),
+}
+"""Directions on an image (u to the right, v downwards)"""
+
+LEVELS = ("top", "middle", "bottom")
+
+
+# ------------------------------------------------------------------------------
+# objects
+
+
+class Board:
+    """A chessboard on the turntable, as the user declares it
+
+    Parameters
+    ----------
+    name : str
+        name of the chessboard, not a number (chessboards found but not named are numbered)
+    shape : (int, int)
+        number of corners along the width and the height of the chessboard
+    square_size : float
+        distance between two corners (world units, for example mm)
+    seen, cardinal, level : dict, optional
+        hints that tell which chessboard is which on the images of a camera, if several have the
+        same shape (see the module `boards`)
+    """
+
+    def __init__(self, name, shape, square_size, seen=None, cardinal=None, level=None):
+        self.name = str(name)
+        if self.name.lstrip("-").isdigit():
+            raise ValueError(f"the name of a chessboard is not a number: {name}")
+        self.shape = tuple(int(x) for x in shape)
+        self.square_size = float(square_size)
+        self.seen = {c: _rotation_key(r) for c, r in (seen or {}).items()}
+        self.cardinal = {}
+        for camera, value in (cardinal or {}).items():
+            direction, rotation = (value, 0) if isinstance(value, str) else value
+            if direction not in DIRECTIONS:
+                raise ValueError(f"unknown direction {direction!r}, not in {list(DIRECTIONS)}")
+            self.cardinal[camera] = (direction, _rotation_key(rotation))
+        self.level = {}
+        for camera, value in (level or {}).items():
+            if not isinstance(value, (int, numpy.integer)) and value not in LEVELS:
+                raise ValueError(f"unknown level {value!r}: {LEVELS} or a rank")
+            self.level[camera] = value if isinstance(value, str) else int(value)
+
+    @property
+    def points(self):
+        """Corners in the frame of the chessboard (see `turntable.board_points`)"""
+        from .turntable import board_points
+
+        return board_points(self.square_size, self.shape)
+
+    @property
+    def model(self):
+        """(shape, square_size): chessboards of the same model look the same"""
+        return self.shape, self.square_size
+
+    def to_json(self):
+        saved = {"name": self.name, "shape": list(self.shape), "square_size": self.square_size}
+        for hint in ("seen", "cardinal", "level"):
+            values = getattr(self, hint)
+            if values:
+                saved[hint] = {c: list(v) if isinstance(v, tuple) else v for c, v in values.items()}
+        return saved
+
+    @staticmethod
+    def from_json(saved):
+        return Board(**saved)
+
+    def __repr__(self):
+        hints = "".join(f", {h}={getattr(self, h)}" for h in ("seen", "cardinal", "level") if getattr(self, h))
+        return f"Board({self.name!r}, {self.shape}, {self.square_size:g}{hints})"
+
+
+class BoardTracks:
+    """Chessboards found on the images of cameras, linked from one image to the next
+
+    What the images tell without any 3D, for each camera: the tracks of the chessboards (all the
+    detections are in one of them), an estimate of the focal length, and which declared
+    chessboards each track can be. It is the output of `boards.track_boards`, and the input of the
+    calibration (`boards.calibrate_camera`). `display.show_identification` and `display.show_tracks`
+    draw it.
+
+    Parameters
+    ----------
+    boards : list of Board
+        the chessboards declared
+    """
+
+    def __init__(self, boards):
+        self.boards = {}
+        for board in boards:
+            if board.name in self.boards:
+                raise ValueError(f"two chessboards are named {board.name}")
+            self.boards[board.name] = board
+        self._cameras = {}
+
+    def add_camera(self, camera, image_size, focal_length, tracks, boards=None):
+        """Add the tracks of a camera
+
+        Parameters
+        ----------
+        camera : str
+            name of the camera
+        image_size : (int, int)
+            width and height of its images
+        focal_length : float
+            estimate of its focal length (pixels)
+        tracks : list of dict
+            [{rotation: corners}, ...], the corners (u, v) of the chessboards found after
+            rotations (degrees) of the turntable, linked from one image to the next
+        boards : list of list of str, optional
+            for each track, the names of the chessboards it can be. By default, those with the
+            number of corners of the track
+        """
+        tracks = [{_rotation_key(r): numpy.asarray(c, dtype=float).reshape(-1, 2) for r, c in t.items()} for t in tracks]
+        if boards is None:
+            boards = [
+                [b.name for b in self.boards.values() if numpy.prod(b.shape) == len(next(iter(t.values())))]
+                for t in tracks
+            ]
+        if len(boards) != len(tracks):
+            raise ValueError("one list of chessboards per track is needed")
+        self._cameras[camera] = {
+            "image_size": tuple(int(s) for s in image_size),
+            "focal_length": float(focal_length),
+            "tracks": tracks,
+            "boards": [list(b) for b in boards],
+        }
+
+    @property
+    def cameras(self):
+        """Names of the cameras"""
+        return list(self._cameras)
+
+    def image_size(self, camera):
+        """(width, height) of the images of a camera"""
+        return self._cameras[camera]["image_size"]
+
+    def focal_length(self, camera):
+        """Estimate of the focal length of a camera (pixels)"""
+        return self._cameras[camera]["focal_length"]
+
+    def tracks(self, camera):
+        """[{rotation: corners}, ...]: the tracks of a camera, the order of their rotations being
+        that of the track (it can go on through 0 degrees)"""
+        return self._cameras[camera]["tracks"]
+
+    def candidates(self, camera):
+        """For each track of a camera, the names of the chessboards it can be"""
+        return self._cameras[camera]["boards"]
+
+    def names(self, camera):
+        """For each track of a camera, the name of its chessboard, or None if it is not known"""
+        return [b[0] if len(b) == 1 else None for b in self.candidates(camera)]
+
+    def detections(self, camera):
+        """{rotation: [corners, ...]}: the detections of a camera, image by image (see
+        `turntable.detections_from_tracks`)"""
+        from .turntable import detections_from_tracks
+
+        return detections_from_tracks(self.tracks(camera))
+
+    def owners(self, camera):
+        """{rotation: [track, ...]}: the track of each detection of detections(camera)"""
+        from .turntable import _detections_and_tracks
+
+        return _detections_and_tracks(self.tracks(camera))[1]
+
+    def model(self):
+        """(shape, square_size) of the chessboards, if they are all the same model"""
+        models = {b.model for b in self.boards.values()}
+        if len(models) != 1:
+            raise NotImplementedError("the calibration needs chessboards of one model (shape and square size)")
+        return models.pop()
+
+    def to_json(self):
+        return {
+            "boards": [b.to_json() for b in self.boards.values()],
+            "cameras": {
+                camera: {
+                    "image_size": list(content["image_size"]),
+                    "focal_length": content["focal_length"],
+                    # [rotation, corners] pairs: the order of the rotations along a track is kept
+                    "tracks": [
+                        {"boards": names, "views": [[r, c.tolist()] for r, c in t.items()]}
+                        for t, names in zip(content["tracks"], content["boards"])
+                    ],
+                }
+                for camera, content in self._cameras.items()
+            },
+        }
+
+    @staticmethod
+    def from_json(saved):
+        tracks = BoardTracks([Board.from_json(b) for b in saved["boards"]])
+        for camera, content in saved["cameras"].items():
+            tracks.add_camera(
+                camera,
+                content["image_size"],
+                content["focal_length"],
+                [{r: c for r, c in t["views"]} for t in content["tracks"]],
+                [t["boards"] for t in content["tracks"]],
+            )
+        return tracks
+
+    def dump(self, filename):
+        """Save in JSON"""
+        with open(filename, "w") as output_file:
+            json.dump(self.to_json(), output_file)
+
+    @staticmethod
+    def load(filename):
+        """Read a file written by dump"""
+        with open(filename) as input_file:
+            return BoardTracks.from_json(json.load(input_file))
+
+    def summary(self):
+        """Text: for each camera, its tracks and what they are"""
+        lines = []
+        for camera in self.cameras:
+            lines.append(f"{camera}: focal length {self.focal_length(camera):.0f} pixels, images {self.image_size(camera)}")
+            for k, (t, names) in enumerate(zip(self.tracks(camera), self.candidates(camera))):
+                rotations = list(t)
+                what = names[0] if len(names) == 1 else "one of " + ", ".join(names) if names else "none declared"
+                lines.append(f"  track {k}: {len(t)} images, {rotations[0]:g} to {rotations[-1]:g} degrees: {what}")
+        return "\n".join(lines)
+
+    def __repr__(self):
+        return f"BoardTracks({list(self.boards.values())}, cameras {self.cameras})"
