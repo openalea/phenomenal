@@ -86,19 +86,21 @@ def show_detections(images, detections, views=None, ncols=2, size=6):
     return figure
 
 
-def show_identification(board_tracks, camera, image=None, ax=None):
-    """Show the path of each chessboard on the images of a camera, with its name
+def show_identification(board_tracks, camera, rotation=0, image=None, ax=None):
+    """Show which chessboard is which on an image of a camera
 
-    The path is that of the centre of the chessboard along its track, from one image to the next,
-    with a dot at the first image of the track and the name of the chessboard ("?" while it can
-    still be one of several).
+    A dot at the centre of each chessboard found on the image, with its name ("?" while it can
+    still be one of several). A chessboard has the same colour on all the cameras (grey while it
+    has no name).
 
     Parameters
     ----------
     board_tracks : openalea.phenomenal.calibration.BoardTracks
     camera : str
+    rotation : float
+        rotation (degrees) of the turntable when the image was taken
     image : array, optional
-        an image of the camera, drawn below
+        the image, drawn below
     ax : matplotlib Axes, optional
 
     Returns
@@ -106,21 +108,28 @@ def show_identification(board_tracks, camera, image=None, ax=None):
     the Axes
     """
     if ax is None:
-        ax = plt.figure().gca()
+        ax = plt.figure(figsize=(7, 6)).gca()
     if image is not None:
         _imshow(ax, image)
-    for k, (track, name) in enumerate(zip(board_tracks.tracks(camera), board_tracks.names(camera))):
-        centres = numpy.array([corners.mean(axis=0) for corners in track.values()])
-        line, = ax.plot(*centres.T, ".-", markersize=3, linewidth=0.5)
-        ax.plot(*centres[0], "o", color=line.get_color(), markersize=6)
-        ax.annotate(f"{k}: {name or '?'}", centres[0], color=line.get_color(), textcoords="offset points",
-                    xytext=(5, 5))
+    colors = {name: f"C{k}" for k, name in enumerate(board_tracks.boards)}
+    found = 0
+    for track, name in zip(board_tracks.tracks(camera), board_tracks.names(camera)):
+        views = [corners for r, corners in track.items() if float(r) == float(rotation)]
+        if not views:
+            continue
+        found += 1
+        centre = views[0].mean(axis=0)
+        color = colors.get(name, "gray")
+        ax.plot(*centre, "o", color=color, markersize=8, markeredgecolor="white")
+        ax.annotate(name or "?", centre, color=color, fontsize=12, fontweight="bold",
+                    textcoords="offset points", xytext=(8, 8),
+                    bbox=dict(boxstyle="round", facecolor="white", alpha=0.7, edgecolor="none"))
     if image is None:
         width, height = board_tracks.image_size(camera)
         ax.set_xlim(0, width)
         ax.set_ylim(height, 0)
         ax.set_aspect("equal")
-    ax.set_title(f"{camera}: tracks (o: first image)")
+    ax.set_title(f"{camera}, rotation {rotation:g}: {found} chessboard(s)")
     return ax
 
 

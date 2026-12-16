@@ -38,11 +38,14 @@ def board_tracks():
 
 
 def test_show_identification():
-    ax = phm_display.show_identification(board_tracks(), "side")
-    assert [t.get_text() for t in ax.texts] == ["0: south", "1: ?"]
+    ax = phm_display.show_identification(board_tracks(), "side")  # rotation 0: track 0 only
+    assert [t.get_text() for t in ax.texts] == ["south"]
+    numpy.testing.assert_allclose(ax.lines[0].get_xydata(), [[15, 15]])  # the centre of the chessboard
     assert ax.get_ylim() == (80, 0)
-    ax = phm_display.show_identification(board_tracks(), "side", image=numpy.zeros((80, 100)))
+    ax = phm_display.show_identification(board_tracks(), "side", 90, image=numpy.zeros((80, 100)))
+    assert [t.get_text() for t in ax.texts] == ["?"]
     assert len(ax.images) == 1
+    assert ax.get_title() == "side, rotation 90: 1 chessboard(s)"
     matplotlib.pyplot.close("all")
 
 
