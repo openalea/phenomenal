@@ -54,4 +54,8 @@ def test_show_tracks():
     rotations = ax.lines[4].get_data_3d()[2]  # the centres of track 0, after its 4 views
     numpy.testing.assert_allclose(rotations, [-6, -3, 0, 3])
     assert [t.get_text() for t in ax.get_legend().get_texts()][0] == "track 0 (south): 4 images, from 354 to 3 degrees"
+    figure, axes = matplotlib.pyplot.subplots(1, 2)
+    ax = phm_display.show_tracks(board_tracks(), "side", ax=axes[1])
+    assert ax.name == "3d" and ax.get_subplotspec().colspan.start == 1
+    assert len(figure.axes) == 2
     matplotlib.pyplot.close("all")

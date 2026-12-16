@@ -145,9 +145,9 @@ def show_tracks(board_tracks, camera, ax=None):
     ----------
     board_tracks : openalea.phenomenal.calibration.BoardTracks
     camera : str
-    ax : matplotlib Axes3D, optional
-        for example ``figure.add_subplot(1, 2, 1, projection="3d")``, to show several cameras side
-        by side
+    ax : matplotlib Axes, optional
+        where to draw, for example one of ``plt.subplots(1, 2)`` to show two cameras side by side.
+        Axes that are not 3D are replaced by 3D ones at the same place
 
     Returns
     -------
@@ -155,6 +155,10 @@ def show_tracks(board_tracks, camera, ax=None):
     """
     if ax is None:
         ax = plt.figure(figsize=(7, 6)).add_subplot(projection="3d")
+    elif ax.name != "3d":
+        figure, place = ax.figure, ax.get_subplotspec()
+        ax.remove()
+        ax = figure.add_subplot(place, projection="3d")
     lowest = 0
     for k, (track, name) in enumerate(zip(board_tracks.tracks(camera), board_tracks.names(camera))):
         rotations = numpy.unwrap(list(track), period=360)  # in the order of the track: 357 then 360, not 0
