@@ -30,6 +30,7 @@ from .image import _imshow
 
 __all__ = [
     "show_detections",
+    "show_detection_summary",
     "show_identification",
     "show_tracks",
     "show_image_with_chessboard_corners",
@@ -84,6 +85,48 @@ def show_detections(images, detections, views=None, ncols=2, size=6):
         ax.axis("off")
     figure.tight_layout()
     return figure
+
+
+def show_detection_summary(detections, ax=None):
+    """Show how many chessboards are found on the images of each camera, along the rotation
+
+    A camera with several images is shown at all the rotations of its step (the median step
+    between its images), so that the images where none is found, or missing, show as 0. A camera
+    with a single image is shown at its rotation only. More chessboards than expected, or an
+    irregular step, tell a problem in the acquisition.
+
+    Parameters
+    ----------
+    detections : dict
+        {camera: {rotation: [corners, ...]}}, as `openalea.phenomenal.calibration.detect_boards`
+        or `load_detections` give them
+    ax : matplotlib Axes, optional
+
+    Returns
+    -------
+    the Axes
+    """
+    if ax is None:
+        ax = plt.figure(figsize=(6, 2.5)).gca()
+    most = 0
+    for k, (camera, views) in enumerate(detections.items()):
+        found = {float(r): len(boards) for r, boards in views.items()}
+        if len(found) > 1:
+            step = float(numpy.median(numpy.diff(sorted(found))))
+            rotations = numpy.arange(min(found) % step, 360, step)
+            counts = [found.get(float(r), 0) for r in rotations]
+            ax.plot(rotations, counts, ".", color=f"C{k}", markersize=4,
+                    label=f"{camera}: {len(found)} images, every {step:g} degrees")
+        else:
+            rotations, counts = list(found), list(found.values())
+            ax.plot(rotations, counts, "o", color=f"C{k}", markersize=6, label=f"{camera}: {len(found)} image")
+        most = max([most] + list(counts))
+    ax.set_yticks(range(most + 1))
+    ax.set_xlim(-5, 365)
+    ax.set_xlabel("rotation (degrees)")
+    ax.set_ylabel("chessboards found")
+    ax.legend(fontsize=8)
+    return ax
 
 
 def show_identification(board_tracks, camera, rotation=0, image=None, ax=None):

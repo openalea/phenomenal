@@ -59,3 +59,17 @@ def test_show_tracks():
     assert ax.name == "3d" and ax.get_subplotspec().colspan.start == 1
     assert len(figure.axes) == 2
     matplotlib.pyplot.close("all")
+
+
+def test_show_detection_summary():
+    corners = numpy.zeros((4, 2))
+    detections = {"side": {0: [corners], 3: [corners, corners], 9: [corners], 12: []}, "top": {0: [corners] * 2}}
+    ax = phm_display.show_detection_summary(detections)
+    side, top = ax.lines
+    numpy.testing.assert_allclose(side.get_xdata()[:5], [0, 3, 6, 9, 12])
+    numpy.testing.assert_allclose(side.get_ydata()[:5], [1, 2, 0, 1, 0])  # 6: no image, 12: none found
+    assert len(side.get_xdata()) == 120
+    assert list(top.get_xdata()) == [0] and list(top.get_ydata()) == [2]
+    assert list(ax.get_yticks()) == [0, 1, 2]
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["side: 4 images, every 3 degrees", "top: 1 image"]
+    matplotlib.pyplot.close("all")
