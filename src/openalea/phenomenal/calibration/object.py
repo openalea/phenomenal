@@ -982,11 +982,8 @@ class Board:
 class BoardTracks:
     """Chessboards found on the images of cameras, linked from one image to the next
 
-    What the images tell without any 3D, for each camera: the tracks of the chessboards (all the
-    detections are in one of them), an estimate of the focal length, and which declared
-    chessboards each track can be. It is the output of `boards.track_boards`, and the input of the
-    calibration (`boards.calibrate_camera`). `display.show_identification` and `display.show_tracks`
-    draw it.
+    It is the output of `boards.track_boards`, and the input of the
+    calibration. `display.show_tracks` draw it.
 
     Parameters
     ----------

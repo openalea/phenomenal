@@ -8,39 +8,34 @@
 #
 # ==============================================================================
 """
-Chessboards declared, and found on the images of cameras
-========================================================
+Declaring, finding and tracking Chessboards on calibration images
+=================================================================
 
-Step 1 of a turntable calibration, on the images alone: from the images to a `BoardTracks`.
-The calibration of the cameras starts from it.
+This is the first step of a turntable calibration, allowing to extract `BoardTracks` from images.
 
-The algorithms take plain inputs (arrays, dicts of rotations), and only need NumPy, SciPy and
-OpenCV:
+The module implements 4 main algorithms, that use simple python objects as input:
 
-1. :func:`detect_checkerboards`: the corners of the chessboards on an image (OpenCV).
-2. :func:`track`: link the chessboards found at successive rotations.
-3. :func:`estimate_focal_length`: the focal length, from the views of the flat chessboards [1]_.
-   One chessboard is enough, if it is seen in several orientations.
+1. :func:`detect_checkerboards`: corners detection of multiple chessboards on an image (based on OpenCV).
+2. :func:`track`: link the detections found at successive rotations.
+3. :func:`estimate_focal_length`: estimate the focal length, from the tracked detections [1]_.
+4. :func:`name_tracks`: names the tracks using hints declared with the boards
 
-The functions on the objects of the calibration (`Board` and `BoardTracks`, in the module
-`object`) do them all: :func:`detect_boards` finds the corners of the chessboards declared
-(`Board`) on the images, and :func:`track_boards` links them from one image to the next,
-estimates the focal length of each camera and names the tracks with the hints given with the
-boards (:func:`name_tracks`).
+It also provides macros that use and produce phenomenal objects (`Board` and `BoardTracks`, in the module
+`object`):
+ :func:`detect_boards` finds the corners from images and Board declarations
+ :func:`track_boards` links them from one image to the next, estimates the focal length of each camera and tries to name
+   them.
 
-Chessboards that look the same (same shape) cannot be told apart on the images: hints, given
-when the chessboards are declared, tell which is which. They all refer to what is seen on the
-images of a camera:
+Hints will be used to control calibration steps and automatise calibration assembly. They are declared at `Board`
+ instantiation, and refer to what is seen on the calibration images of a camera:
 
-- ``seen``: ``{camera: rotation}``, a rotation (degrees) at which the camera sees the chessboard
+- ``seen``: ``{camera: rotation}``, a rotation (degrees) of the turntable at which the chessboard is seen by the camera
   (and no other chessboard of the same shape);
-- ``cardinal``: ``{camera: direction}``, where the chessboard is on the image taken after no
-  rotation, relative to the other chessboards of the same shape: ``'top'``, ``'bottom'``,
-  ``'left'``, ``'right'``, or a corner as ``'top-left'``. ``{camera: (direction, rotation)}`` for
+- ``cardinal``: ``{camera: direction}``, where the chessboard is on the image taken before turntable rotates (angle 0):
+  ``'top'``, ``'bottom'``,``'left'``, ``'right'``, or a corner as ``'top-left'``. ``{camera: (direction, rotation)}`` for
   the image after another rotation;
-- ``level``: ``{camera: level}``, the height of the chessboard on the images of the camera
-  (they hardly change as the turntable turns), relative to the other chessboards of the same
-  shape: ``'top'``, ``'middle'``, ``'bottom'``, or a rank counted from the top (0: highest).
+- ``level``: ``{camera: level}``, the height of the chessboard on the images of the camera, relative to the other
+  chessboards: ``'top'``, ``'middle'``, ``'bottom'``, or a rank counted from the top (0: highest).
 
 A hint is only used if it is clear: otherwise a warning tells why, and the chessboards are named
 later, by the positions found in 3D (a chessboard left alone gets the name left).
