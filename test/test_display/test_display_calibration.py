@@ -50,5 +50,5 @@ def test_show_tracks():
     ax = phm_display.show_tracks(board_tracks(), "side")
     rotations = ax.lines[4].get_data_3d()[2]  # the centres of track 0, after its 4 views
     numpy.testing.assert_allclose(rotations, [-6, -3, 0, 3])
-    assert [t.get_text() for t in ax.get_legend().get_texts()][0] == "track 0: 4 images, from 354 to 3 degrees"
+    assert [t.get_text() for t in ax.get_legend().get_texts()][0] == "track 0 (south): 4 images, from 354 to 3 degrees"
     matplotlib.pyplot.close("all")

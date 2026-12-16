@@ -129,13 +129,16 @@ def show_tracks(board_tracks, camera, ax=None):
 
     The rotation acts as time: a track is a regular tube, and a gap, a jump or a kink tells a
     missing image, a wrong detection or a wrong rotation. A track that goes on through 0 degrees
-    starts below 0.
+    starts below 0. The rotation axis covers a full turn, so that the plots of several cameras
+    compare (a camera with a single image shows a flat layer at its rotation).
 
     Parameters
     ----------
     board_tracks : openalea.phenomenal.calibration.BoardTracks
     camera : str
     ax : matplotlib Axes3D, optional
+        for example ``figure.add_subplot(1, 2, 1, projection="3d")``, to show several cameras side
+        by side
 
     Returns
     -------
@@ -143,20 +146,24 @@ def show_tracks(board_tracks, camera, ax=None):
     """
     if ax is None:
         ax = plt.figure(figsize=(7, 6)).add_subplot(projection="3d")
-    for k, track in enumerate(board_tracks.tracks(camera)):
+    lowest = 0
+    for k, (track, name) in enumerate(zip(board_tracks.tracks(camera), board_tracks.names(camera))):
         rotations = numpy.unwrap(list(track), period=360)  # in the order of the track: 357 then 360, not 0
         if rotations[-1] >= 360:
             rotations -= 360
+        lowest = min(lowest, rotations[0])
         for rotation, corners in zip(rotations, track.values()):
             ax.plot(corners[:, 0], corners[:, 1], rotation, ".", color=f"C{k}", markersize=0.5)
         centres = numpy.array([corners.mean(axis=0) for corners in track.values()])
         first, last = list(track)[0], list(track)[-1]
-        ax.plot(*centres.T, rotations, "-", color=f"C{k}",
-                label=f"track {k}: {len(track)} images, from {first:g} to {last:g} degrees")
+        ax.plot(*centres.T, rotations, ".-", color=f"C{k}", markersize=2,
+                label=f"track {k} ({name or '?'}): {len(track)} images, from {first:g} to {last:g} degrees")
+    ax.set_zlim(lowest, 360)
     ax.invert_yaxis()  # v downwards, as on the images
     ax.set_xlabel("u (pixels)")
     ax.set_ylabel("v (pixels)")
     ax.set_zlabel("rotation (degrees)")
+    ax.set_box_aspect(None, zoom=0.85)  # room for the labels, which a tight figure would cut
     ax.set_title(f"{camera}: tracks")
     ax.legend(fontsize=8)
     return ax
