@@ -16,8 +16,8 @@ SQUARE, SHAPE = 47, (8, 6)
 def tutorial_boards():
     """The chessboards of the tutorials, as declared in Calibration_boardtracks"""
     return [
-        phm_calib.Board("south", SHAPE, SQUARE, seen={"side": 0}, cardinal={"top": "bottom"}),
-        phm_calib.Board("north", SHAPE, SQUARE, cardinal={"top": "top"}),
+        phm_calib.Board("south", SHAPE, SQUARE, seen={"side": 42}, cardinal={"top": "bottom"}),
+        phm_calib.Board("north", SHAPE, SQUARE),
     ]
 
 
