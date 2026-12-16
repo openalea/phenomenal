@@ -887,11 +887,11 @@ class OldCalibration(object):
 
 
 # ==============================================================================
-# chessboards on a turntable (the functions that use them are in the modules boards and turntable)
+# chessboards on a turntable (the functions that use them are in the module boards)
 
 
 def _rotation_key(rotation):
-    from .turntable import _rotation_key
+    from .boards import _rotation_key
 
     return _rotation_key(rotation)
 
@@ -952,8 +952,8 @@ class Board:
 
     @property
     def points(self):
-        """Corners in the frame of the chessboard (see `turntable.board_points`)"""
-        from .turntable import board_points
+        """Corners in the frame of the chessboard (see `boards.board_points`)"""
+        from .boards import board_points
 
         return board_points(self.square_size, self.shape)
 
@@ -1063,14 +1063,14 @@ class BoardTracks:
 
     def detections(self, camera):
         """{rotation: [corners, ...]}: the detections of a camera, image by image (see
-        `turntable.detections_from_tracks`)"""
-        from .turntable import detections_from_tracks
+        `boards.detections_from_tracks`)"""
+        from .boards import detections_from_tracks
 
         return detections_from_tracks(self.tracks(camera))
 
     def owners(self, camera):
         """{rotation: [track, ...]}: the track of each detection of detections(camera)"""
-        from .turntable import _detections_and_tracks
+        from .boards import _detections_and_tracks
 
         return _detections_and_tracks(self.tracks(camera))[1]
 

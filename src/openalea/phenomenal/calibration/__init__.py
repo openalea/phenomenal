@@ -36,7 +36,6 @@ Chessboards on a turntable
    :toctree: generated/
 
     boards
-    turntable
 
 Frame
 =====
@@ -63,7 +62,6 @@ from .calibration_opencv import *
 from .chessboard import *
 from .frame import *
 from .transformations import *
-from .turntable import *
 from .boards import *
 
 # ==============================================================================
