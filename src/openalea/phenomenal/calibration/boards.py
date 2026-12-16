@@ -365,7 +365,7 @@ def _some(views, number):
 
 
 def estimate_focal_length(views, points, image_size):
-    """Focal length of a camera, from several views of a flat target [1]_
+    """Focal length of a camera, from several views of a flat target (Zhang's method: see the module)
 
     The camera is a perfect pinhole (no distortion, square pixels, optical axis at the centre of
     the image). The rotations of the views are not used.
