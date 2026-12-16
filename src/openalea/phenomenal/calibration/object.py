@@ -258,9 +258,35 @@ class CalibrationCamera(CalibrationFrame):
 
 
 class Calibration(object):
-    """A class for calibrated rotation system"""
+    """A class for calibrated rotation system
+
+    The world 3D coordinates are natively expressed in a frame defined by the axis of rotation and a reference
+    camera:
+        - the axis of rotation, oriented toward the sky, is the world Z+;
+        - the altitude of the reference camera is Z=0;
+        - the rotation of the XY frame around the axis is given by `frame_convention`:
+            - 'position' (default): the reference camera is at (0, -distance, 0), that is the horizontal plane
+              containing the camera and the origin is the XY plane, Y+ pointing from the camera to origin. It is
+              undefined for a camera positioned on the axis;
+            - 'image': The X axis of the reference camera (along the width of its images, from left to right) defines X+:
+               for a camera placed on the axis of rotation looking downwards, the bottom of its images is towards Y-.
+    """
+
+    FRAME_CONVENTIONS = ('position', 'image')
+    # floating-point tolerances, not tuning parameters (lengths in the calibration units, angles in radians):
+    # - the parameters of the reference camera fixed by the frame convention are zero up to the rounding of
+    #   set_frame_convention (~1e-13), so a larger value means the camera does not follow the convention;
+    _CONVENTION_TOLERANCE = 1e-6
+    # - below this distance to the axis of rotation (or norm of a unit vector projected on the XY plane),
+    #   the direction that set_frame_convention needs is undefined.
+    _AXIS_TOLERANCE = 1e-9
+
     def __init__(self,angle_factor=1, targets=None, cameras=None, target_points=None,
-                 reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None):
+                 reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None,
+                 frame_convention='position'):
+        if frame_convention not in self.FRAME_CONVENTIONS:
+            raise ValueError(f'unknown frame_convention: {frame_convention}')
+        self.frame_convention = frame_convention
         self.angle_factor = angle_factor
         self._targets = {}
         self._targets_points = {}
@@ -291,7 +317,8 @@ class Calibration(object):
         out = 'Calibration:\n\n'
 
         out += 'Angle factor : ' + str(self.angle_factor) + '\n'
-        out += 'Clockwise rotation : ' + str(self.clockwise) + '\n\n'
+        out += 'Clockwise rotation : ' + str(self.clockwise) + '\n'
+        out += 'Frame convention : ' + self.frame_convention + '\n\n'
 
         for id_camera, camera in self._cameras.items():
             out += 'Camera {}'.format(id_camera)
@@ -306,11 +333,14 @@ class Calibration(object):
 
         return out
 
-    def dump(self, filename):
+    def to_dict(self):
+        """The calibration as a dict of JSON types (see dump and from_dict)"""
         save_class = dict()
         save_class['angle_factor'] = self.angle_factor
         save_class['clockwise'] = self.clockwise
         save_class['reference_camera'] = self.reference_camera
+        if self.frame_convention != 'position':  # files of the position convention are unchanged
+            save_class['frame_convention'] = self.frame_convention
         save_class['cameras_parameters'] = {id_camera: camera.to_json() for id_camera, camera in self._cameras.items()}
         save_class['targets_parameters'] = {id_target: t.to_json() for id_target, t in self._targets.items()}
 
@@ -319,9 +349,11 @@ class Calibration(object):
 
         if len(self.frames) > 0:
             save_class['frames'] = {id_frame: frame.to_json() for id_frame, frame in self.frames.items()}
+        return save_class
 
+    def dump(self, filename):
         with open(filename, 'w') as output_file:
-            json.dump(save_class, output_file,
+            json.dump(self.to_dict(), output_file,
                       sort_keys=True,
                       indent=4,
                       separators=(',', ': '))
@@ -336,6 +368,7 @@ class Calibration(object):
         c.angle_factor = save_class['angle_factor']
         c.clockwise = save_class['clockwise']
         c.reference_camera = save_class['reference_camera']
+        c.frame_convention = save_class.get('frame_convention', 'position')
         if 'calibration_statistics' in save_class:
             c.calibration_statistics = save_class['calibration_statistics']
         if 'frames' in save_class:
@@ -348,6 +381,32 @@ class Calibration(object):
         with open(filename, 'r') as input_file:
             save_class = json.load(input_file)
         return Calibration.from_dict(save_class)
+
+    def set_frame_convention(self, convention):
+        """Express the calibration in the native frame of another convention (see Calibration)
+
+        The frame turns around the axis of rotation: cameras, targets and user-defined frames are moved
+        accordingly, and the projections of the points of the turntable are unchanged.
+        """
+        if convention not in self.FRAME_CONVENTIONS:
+            raise ValueError(f'unknown frame_convention: {convention}')
+        camera = self._cameras[self.reference_camera].get_frame()
+        if convention == 'position':
+            x, y, _ = camera.origin()
+            if numpy.hypot(x, y) < self._AXIS_TOLERANCE:
+                raise ValueError('the reference camera is on the axis: use the image convention')
+            angle = -numpy.pi / 2 - numpy.arctan2(y, x)  # brings the camera to Y-
+        else:
+            ux, uy, _ = camera.axis(0)
+            if numpy.hypot(ux, uy) < self._AXIS_TOLERANCE:
+                raise ValueError('the width of the images of the reference camera is along the axis')
+            angle = -numpy.arctan2(uy, ux)  # brings the X axis of the camera in the XZ plane, towards X+
+        c, s = numpy.cos(angle), numpy.sin(angle)
+        # the current frame, seen from the new one: global_frame turns items by angle around Z
+        turn = Frame([(c, s, 0), (-s, c, 0), (0, 0, 1)])
+        for item in list(self._cameras.values()) + list(self._targets.values()) + list(self.frames.values()):
+            item.set_frame(turn.global_frame(item.get_frame()))
+        self.frame_convention = convention
 
 
     def get_frame(self, frame='native'):

@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `read_pointcloud` to load the point positions of a text file.
 * A `depth` option on `get_projection`, to get (u, v, depth) coordinates.
 * `CalibrationSetup.estimate_layout` finds the layout expected by `Calibrator` (inclinations, distances, rotations to south) from a calibration.
+* A camera close to the axis of rotation, such as a camera above the turntable, can be the reference camera of a `Calibration`: with `frame_convention='image'`, the world frame is defined by its images (their width is along X+, so that the bottom of the images of a camera looking downwards is towards Y-), instead of its position (at (0, -distance, 0)), which is not defined on the axis. `CalibrationSolver` fits the reference camera accordingly, `set_frame_convention` expresses a calibration in the other convention, and calibrations of the default convention are saved as before.
+* `CalibrationSolver.calibrate` has a `max_obliquity` option: images where a target is seen more obliquely are not used, as their corners are less precise. `CalibrationSolver.obliquities` gives the angles, and `CalibrationSolver.oblique` the images excluded. Experimental: on real calibrations it did not improve the result.
+* `CalibrationSolver.calibrate` has a `max_error` option: images where the mean distance between the corners of a target and their projections is larger (pixels) are not used, for example a poor detection. `CalibrationSolver.image_errors` gives the distances, and `CalibrationSolver.imprecise` the images excluded.
+* `CalibrationSolver.dump` (and `to_dict`) also saves the points the solver is fitted on (target points, image points, images not used), and `CalibrationSolver.load` reads them. `Calibration.to_dict` gives what `Calibration.dump` writes.
 * `CalibrationFrame.set_frame` (inverse of `get_frame`) and `Frame.global_frame`.
 
 ### Changed

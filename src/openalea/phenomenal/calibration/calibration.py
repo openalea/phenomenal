@@ -11,6 +11,8 @@
 where a target is rotating instead of a plant in the image acquisition system.
 """
 # ==============================================================================
+import json
+
 import numpy
 import scipy.optimize
 import cv2
@@ -669,6 +671,12 @@ class CalibrationSetup:
         return c
 
 
+def _number(text):
+    """A rotation saved as a JSON key"""
+    value = float(text)
+    return int(value) if value.is_integer() else value
+
+
 class CalibrationSolver(Calibration):
     """A class for calibration of multi-views imaging systems (fixed cameras, rotating targets)
 
@@ -684,7 +692,8 @@ class CalibrationSolver(Calibration):
     """
 
     def __init__(self, angle_factor=1, targets=None, cameras=None, target_points=None, image_points=None,
-                 reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None):
+                 reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None,
+                 frame_convention='position'):
         """Instantiate a Calibration object with calibration data
 
         Args:
@@ -704,24 +713,25 @@ class CalibrationSolver(Calibration):
             calibration_statistics (dict): statistics of current calibration
             frames (dict): a {frame_name: CalibrationFrame, ...} dict of user-defined frames positioned in world
             native frame specifying alternative coordinates systems
+            frame_convention (str): how the reference camera defines the world native frame: 'position' (the
+                camera is at (0, -distance, 0), thus defines Y- from axis of rotation toward reference camera) or 'image' (for a camera close to the axis: the width of its images
+                is along X+, Y- is from axis of rotation toward the bottom of the reference camera image). See Calibration. The starting positions should follow it (see set_frame_convention)
 
         Details:
             Calibration allows finding position and parameters of cameras and targets and compute the projection
             functions of cameras from different use-defined frames
             The world 3D coordinates are natively expressed in the frame defined by the axis of rotation and a reference
-            camera as follow:
-                - The axis of rotation of the rotating system, oriented toward the sky, defines the world  Z+.
-                - The altitude of the reference camera defines Z=0.
-                - The vertical plane around Z+ intercepting the reference camera, oriented from the camera to the axe of
-                rotation, defines world Y+ axis
+            camera (see Calibration).
             The world coordinates can be redefined by further positioning user-defined frames in this native frame.
         """
 
         super().__init__(angle_factor=angle_factor, targets=targets, cameras=cameras, target_points=target_points, reference_camera=reference_camera,
                          clockwise_rotation=clockwise_rotation, calibration_statistics=calibration_statistics,
-                         frames=frames)
+                         frames=frames, frame_convention=frame_convention)
         self._image_points = {}
         self._nb_image_points = 0
+        self.oblique = []  # (camera, target, rotation) of the images not used because of too high obliquity, see calibrate
+        self.imprecise = []  # idem for images with too high imprecision of corner detection
 
         self.set_values(image_points= image_points)
 
@@ -742,11 +752,70 @@ class CalibrationSolver(Calibration):
         if image_points is not None:
             self._image_points = image_points
 
+        self._count_points()
+
+    def _used_points(self, camera, target):
+        """{rotation: image points} of a target on the images of a camera, without the oblique or imprecise ones"""
+        excluded = {r for c, t, r in self.oblique + self.imprecise if c == camera and t == target}
+        return {r: uv for r, uv in self._image_points[camera][target].items() if r not in excluded}
+
+    def _count_points(self):
         self._nb_image_points = 0
-        for cam_pts in self._image_points.values():
-            for im_pts_t in cam_pts.values():
-                for im_pts in im_pts_t.values():
-                    self._nb_image_points += len(im_pts)
+        for camera, targets in self._image_points.items():
+            for target in targets:
+                for uv in self._used_points(camera, target).values():
+                    self._nb_image_points += len(uv)
+
+    def obliquities(self):
+        """Angles (degrees) between the normal of the targets and their direction to the cameras, on the images
+
+        A target seen obliquely (90 degrees: edgewise) is seen with less precision.
+
+        Returns:
+            a {camera_id: {target_id: {rotation: angle, ...}, ...}, ...} dict, for the image points
+        """
+        angles = {}
+        for camera, targets in self._image_points.items():
+            eye = self._cameras[camera].get_frame().origin()
+            angles[camera] = {}
+            for target, views in targets.items():
+                if target == 'world':
+                    continue
+                frame = self._targets[target].get_frame()
+                angles[camera][target] = {}
+                for rotation in views:
+                    table = self.get_turntable_frame(rotation)
+                    centre = table.global_point(frame.global_point(numpy.mean(self._targets_points[target], axis=0)))
+                    normal = table.global_vec(frame.global_vec((0, 0, 1)))
+                    sight = (eye - centre) / numpy.linalg.norm(eye - centre)
+                    angles[camera][target][rotation] = float(numpy.degrees(numpy.arccos(min(1, abs(normal @ sight)))))
+        return angles
+
+    def image_errors(self):
+        """Mean distances (pixels) between the image points and the projections of the target points, image by image
+
+        Returns:
+            a {camera_id: {target_id: {rotation: distance, ...}, ...}, ...} dict, for all the image points
+        """
+        errors = {}
+        for camera, targets in self._image_points.items():
+            errors[camera] = {}
+            for target, views in targets.items():
+                if target == 'world':
+                    continue
+                errors[camera][target] = {
+                    rotation: float(numpy.linalg.norm(self.get_target_projected(camera, target, rotation)
+                                                      - numpy.reshape(uv, (-1, 2)), axis=1).mean())
+                    for rotation, uv in views.items()}
+        return errors
+
+    def _imprecise_views(self, max_error):
+        return sorted((c, t, r) for c, targets in self.image_errors().items() for t, views in targets.items()
+                      for r, error in views.items() if error > max_error)
+
+    def _oblique_views(self, max_obliquity):
+        return sorted((c, t, r) for c, targets in self.obliquities().items() for t, views in targets.items()
+                      for r, angle in views.items() if angle > max_obliquity)
 
     @staticmethod
     def from_dict(save_class):
@@ -758,12 +827,58 @@ class CalibrationSolver(Calibration):
         c.angle_factor = save_class['angle_factor']
         c.clockwise = save_class['clockwise']
         c.reference_camera = save_class['reference_camera']
+        c.frame_convention = save_class.get('frame_convention', 'position')
         if 'calibration_statistics' in save_class:
             c.calibration_statistics = save_class['calibration_statistics']
         if 'frames' in save_class:
             c.frames = {id_frame: CalibrationFrame.from_json(pars)
                              for id_frame, pars in save_class['frames'].items()}
+        if 'target_points' in save_class:
+            c._targets_points = {k: numpy.array(v) for k, v in save_class['target_points'].items()}
+        if 'image_points' in save_class:
+            c._image_points = {camera: {target: {_number(r): numpy.array(uv) for r, uv in views.items()}
+                                        for target, views in targets.items()}
+                               for camera, targets in save_class['image_points'].items()}
+        # the keys of the targets are strings in JSON
+        c.oblique = [(camera, str(target), r) for camera, target, r in save_class.get('oblique', [])]
+        c.imprecise = [(camera, str(target), r) for camera, target, r in save_class.get('imprecise', [])]
+        c._count_points()
         return c
+
+    def to_dict(self):
+        """The calibration, with the points it is fitted on (see CalibrationSolver.load)
+
+        Returns:
+            the dict of Calibration.to_dict, with the target points, the image points and the images not used
+            (oblique and imprecise)
+        """
+        save_class = super().to_dict()
+        save_class['target_points'] = {k: numpy.asarray(v).tolist() for k, v in self._targets_points.items()}
+        save_class['image_points'] = {
+            camera: {target: {str(r): numpy.asarray(uv).tolist() for r, uv in views.items()}
+                     for target, views in targets.items()}
+            for camera, targets in self._image_points.items()}
+        save_class['oblique'] = [list(x) for x in self.oblique]
+        save_class['imprecise'] = [list(x) for x in self.imprecise]
+        return save_class
+
+    @staticmethod
+    def load(filename):
+        """A CalibrationSolver saved with dump, with its points"""
+        with open(filename, 'r') as input_file:
+            return CalibrationSolver.from_dict(json.load(input_file))
+
+    # position and rotations of the reference camera: fitted, and fixed by the definition of the world frame
+    _REFERENCE_PARAMETERS = {
+        'position': (('_pos_y', '_rot_x', '_rot_y', '_rot_z'), {'_pos_x': 0, '_pos_z': 0}),
+        'image': (('_pos_x', '_pos_y', '_rot_x', '_rot_y'), {'_pos_z': 0, '_rot_z': 0}),
+    }
+
+    def _reference_labels(self):
+        """Names of the fitted parameters of the reference camera, and values of the fixed ones"""
+        free, fixed = self._REFERENCE_PARAMETERS[self.frame_convention]
+        labels = ['_focal_length_x'] + (['_aspect_ratio'] if self.fit_aspect_ratio else []) + list(free)
+        return labels, fixed
 
     def split_parameters(self, x0):
         # decompose x0 into angle_factor, reference camera, targets and cameras list of parameters
@@ -805,22 +920,11 @@ class CalibrationSolver(Calibration):
 
         # merge ref_cam to cameras
         if len(ref_cam) > 0:
-            _pos_x = 0
-            _pos_z = 0
-            if self.fit_aspect_ratio:
-                (_focal_length_x, _aspect_ratio,
-                _pos_y,
-                _rot_x, _rot_y, _rot_z) = ref_cam
-                ref_cam = [_focal_length_x, _aspect_ratio,
-                           _pos_x, _pos_y, _pos_z,
-                           _rot_x, _rot_y, _rot_z]
-            else:
-                (_focal_length_x,
-                _pos_y,
-                _rot_x, _rot_y, _rot_z) = ref_cam
-                ref_cam = [_focal_length_x,
-                           _pos_x, _pos_y, _pos_z,
-                           _rot_x, _rot_y, _rot_z]
+            labels, fixed = self._reference_labels()
+            values = {**fixed, **dict(zip(labels, ref_cam))}
+            order = ['_focal_length_x'] + (['_aspect_ratio'] if self.fit_aspect_ratio else [])
+            order += ['_pos_x', '_pos_y', '_pos_z', '_rot_x', '_rot_y', '_rot_z']
+            ref_cam = [values[k] for k in order]
             cameras.insert(0, ref_cam)
 
         # build frames
@@ -866,6 +970,9 @@ class CalibrationSolver(Calibration):
             labels += [self.reference_camera]
         cams += [self._cameras[k] for k in self._cameras if k != self.reference_camera]
         im_pts_cam += [self._image_points[k] for k in self._cameras if k != self.reference_camera]
+        im_pts_cam = [{t: self._used_points(lab, t) for t in points}
+                      for lab, points in zip(labels + [k for k in self._cameras if k != self.reference_camera],
+                                             im_pts_cam)]
         labels += [k for k in self._cameras if k != self.reference_camera]
         # target_points in the right order
         target_points = self._targets_points.get('world', [])
@@ -902,7 +1009,7 @@ class CalibrationSolver(Calibration):
         errors = {}
         for (camera, target), residuals in self.fit_residuals(x0).items():
             distances = numpy.linalg.norm(residuals, axis=2).sum(axis=1)
-            for rotation, error in zip(self._image_points[camera][target], distances):
+            for rotation, error in zip(self._used_points(camera, target), distances):
                 errors[f'{camera}_{target}_{rotation}'] = error
         return errors
 
@@ -916,10 +1023,12 @@ class CalibrationSolver(Calibration):
             parameters.append(self.angle_factor)
         if self.fit_reference_camera:
             c = self._cameras[self.reference_camera]
-            parameters += [c._focal_length_x]
-            if self.fit_aspect_ratio:
-                parameters += [c._aspect_ratio]
-            parameters += [c._pos_y, c._rot_x, c._rot_y, c._rot_z]
+            labels, fixed = self._reference_labels()
+            for label, value in fixed.items():
+                if abs(getattr(c, label)) > self._CONVENTION_TOLERANCE:
+                    raise ValueError(f'the reference camera does not follow the {self.frame_convention} convention '
+                                     f'({label} = {getattr(c, label)}): see set_frame_convention')
+            parameters += [getattr(c, label) for label in labels]
         if self.fit_targets:
             for id_target,t in self._targets.items():
                 parameters += [t._pos_x, t._pos_y, t._pos_z,
@@ -1003,15 +1112,17 @@ class CalibrationSolver(Calibration):
             calibration_images = {}
             if self._nb_image_points > 0:
                 for target in self._image_points[id_camera]:
-                    calibration_images[target] = len(self._image_points[id_camera][target])
+                    calibration_images[target] = len(self._used_points(id_camera, target))
             stats[id_camera] = {'distance to origin': d_origin,
                                 'pixel_size': pixel_size,
-                                'target_images': calibration_images}
+                                'target_images': calibration_images,
+                                'oblique_images': sum(1 for c, _, _ in self.oblique if c == id_camera),
+                                'imprecise_images': sum(1 for c, _, _ in self.imprecise if c == id_camera)}
         return stats
 
 
     def calibrate(self, fit_angle_factor=True, fit_aspect_ratio=True, fit_reference_camera=True, fit_targets=True, fit_cameras=True,
-                  verbose=True, max_iterations=None):
+                  verbose=True, max_iterations=None, max_obliquity=None, max_error=None):
         """Optimise the cameras and targets parameters to minimise the distance between
        observed image points and projections on images of target points
 
@@ -1022,10 +1133,36 @@ class CalibrationSolver(Calibration):
             fit_cameras: should other than reference camera parameters be fitted ? (default True)
             verbose: should total error be printed during optimisation (default True)
             max_iterations: maximal number of iterations of the optimisation. By default, it stops when it has converged
+            max_obliquity: if given, maximal angle (degrees) between the normal of a target and its direction to the
+                camera (see obliquities): images of targets seen more obliquely are not used, as their corners are less
+                precise. They are listed in `oblique`.
+                Experimental: on real calibrations, limits of 55 to 75 degrees did not improve the result, but
+                excluding many images can leave a camera or a target poorly constrained and make the fit diverge.
+                Check the error and `oblique` when using it.
+            max_error: if given, maximal mean distance (pixels) between the image points of a target on an image and
+                their calibrated projections: images further away will be excluded. They
+                are listed in `imprecise.
 
         Returns:
             the mean calibration reprojection error (pixels)
         """
+        self.oblique, self.imprecise = [], []  # the start may be far: the first fit uses all images
+        self._count_points()
+        for attempt in range(4):
+            error = self._calibrate(fit_angle_factor, fit_aspect_ratio, fit_reference_camera, fit_targets, fit_cameras,
+                                    verbose, max_iterations)
+            if max_obliquity is None and max_error is None:
+                break
+            oblique = [] if max_obliquity is None else self._oblique_views(max_obliquity)
+            imprecise = [] if max_error is None else self._imprecise_views(max_error)
+            if (oblique, imprecise) == (self.oblique, self.imprecise) or attempt == 3:
+                break  # the images used are those of the last fit
+            self.oblique, self.imprecise = oblique, imprecise
+            self._count_points()
+        return error
+
+    def _calibrate(self, fit_angle_factor, fit_aspect_ratio, fit_reference_camera, fit_targets, fit_cameras,
+                   verbose, max_iterations):
         self.fit_angle_factor = fit_angle_factor
         self.fit_aspect_ratio = fit_aspect_ratio
         self.fit_reference_camera = fit_reference_camera
@@ -1048,8 +1185,8 @@ class CalibrationSolver(Calibration):
 
         if len(ref_cam) > 0:
             camera = self._cameras[self.reference_camera]
-            labels = f_labels + ['_pos_y'] + rot_labels
-            d = dict(list(zip(labels, ref_cam)))
+            labels, fixed = self._reference_labels()
+            d = {**fixed, **dict(zip(labels, ref_cam))}
             for k in rot_labels:
                     d[k] = normalise_angle(d[k])
             camera.set_vars(d)
