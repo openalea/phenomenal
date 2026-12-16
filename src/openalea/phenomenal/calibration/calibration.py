@@ -1025,7 +1025,7 @@ class CalibrationSolver(Calibration):
             c = self._cameras[self.reference_camera]
             labels, fixed = self._reference_labels()
             for label, value in fixed.items():
-                if abs(getattr(c, label)) > 1e-6:
+                if abs(getattr(c, label)) > self._CONVENTION_TOLERANCE:
                     raise ValueError(f'the reference camera does not follow the {self.frame_convention} convention '
                                      f'({label} = {getattr(c, label)}): see set_frame_convention')
             parameters += [getattr(c, label) for label in labels]

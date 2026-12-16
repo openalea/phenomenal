@@ -273,6 +273,13 @@ class Calibration(object):
     """
 
     FRAME_CONVENTIONS = ('position', 'image')
+    # floating-point tolerances, not tuning parameters (lengths in the calibration units, angles in radians):
+    # - the parameters of the reference camera fixed by the frame convention are zero up to the rounding of
+    #   set_frame_convention (~1e-13), so a larger value means the camera does not follow the convention;
+    _CONVENTION_TOLERANCE = 1e-6
+    # - below this distance to the axis of rotation (or norm of a unit vector projected on the XY plane),
+    #   the direction that set_frame_convention needs is undefined.
+    _AXIS_TOLERANCE = 1e-9
 
     def __init__(self,angle_factor=1, targets=None, cameras=None, target_points=None,
                  reference_camera='side', clockwise_rotation=True, calibration_statistics=None, frames=None,
@@ -386,12 +393,12 @@ class Calibration(object):
         camera = self._cameras[self.reference_camera].get_frame()
         if convention == 'position':
             x, y, _ = camera.origin()
-            if numpy.hypot(x, y) < 1e-9:
+            if numpy.hypot(x, y) < self._AXIS_TOLERANCE:
                 raise ValueError('the reference camera is on the axis: use the image convention')
             angle = -numpy.pi / 2 - numpy.arctan2(y, x)  # brings the camera to Y-
         else:
             ux, uy, _ = camera.axis(0)
-            if numpy.hypot(ux, uy) < 1e-9:
+            if numpy.hypot(ux, uy) < self._AXIS_TOLERANCE:
                 raise ValueError('the width of the images of the reference camera is along the axis')
             angle = -numpy.arctan2(uy, ux)  # brings the X axis of the camera in the XZ plane, towards X+
         c, s = numpy.cos(angle), numpy.sin(angle)
