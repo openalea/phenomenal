@@ -754,6 +754,27 @@ class CalibrationSolver(Calibration):
 
         self._count_points()
 
+    def rename_targets(self, names):
+        """Rename targets, everywhere they appear (image points, images not used, statistics)
+
+        Args:
+            names: a {target: new name} dict. Targets not in it keep their name
+        """
+        new = {t: names.get(t, t) for t in self._targets}
+        if len(set(new.values())) < len(new):
+            raise ValueError(f"two targets would have the same name: {new}")
+        self.oblique = [(c, new.get(t, t), r) for c, t, r in self.oblique]
+        self.imprecise = [(c, new.get(t, t), r) for c, t, r in self.imprecise]
+        self.set_values(
+            targets={new[t]: frame for t, frame in self._targets.items()},
+            target_points={new.get(t, t): p for t, p in self._targets_points.items()},
+            image_points={
+                c: {new.get(t, t): views for t, views in points.items()} for c, points in self._image_points.items()
+            },
+        )
+        if self.calibration_statistics is not None:
+            self.calibration_statistics = self._calibration_statistics()
+
     def _used_points(self, camera, target):
         """{rotation: image points} of a target on the images of a camera, without the oblique or imprecise ones"""
         excluded = {r for c, t, r in self.oblique + self.imprecise if c == camera and t == target}

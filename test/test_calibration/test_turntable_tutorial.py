@@ -1,10 +1,11 @@
-"""The computations of the tutorial on the tracks of the chessboards
-(doc/examples/Calibration_boardtracks.ipynb)"""
+"""The computations of the tutorials on chessboards and on one camera
+(doc/examples/Calibration_boardtracks.ipynb, Calibration_one_camera.ipynb)"""
 
 import pytest
 
 import openalea.phenomenal.calibration as phm_calib
 import openalea.phenomenal.data as phm_data
+from openalea.phenomenal.calibration.object import CalibrationCamera
 
 from pathlib import Path
 test_subdir = Path(__file__).parent if '__file__' in globals() else Path.cwd()
@@ -54,3 +55,15 @@ def test_track_boards():
     assert saved.focal_length("side") == pytest.approx(4700, rel=0.02)
     assert saved.focal_length("top") == pytest.approx(3800, rel=0.02)  # one image, two chessboards
 
+
+def test_calibrate_camera():
+    tracked = tutorial_board_tracks()
+    solver, rejected = phm_calib.calibrate_camera(tracked, "side")
+    assert sorted(solver._targets) == ["north", "south"]  # north: the one left
+    assert solver._targets["south"]._pos_y < 0 < solver._targets["north"]._pos_y  # south: side of the camera
+    assert solver.calibration_statistics["mean_error"] < 0.3
+    assert rejected == [(156, 0)]
+    assert solver.imprecise == [("side", "south", 3), ("side", "south", 117)]  # above max_error, 1 pixel
+    top, rejected = phm_calib.calibrate_camera(tracked, "top")  # one image: its focal length only
+    assert isinstance(top, CalibrationCamera) and rejected == []
+    assert top._focal_length_x == tracked.focal_length("top")
