@@ -37,8 +37,9 @@ def test_identify():
     detections[9] = [detections[9][0], detections[9][1] + 8]  # too far
     detections[12] = []
     projections = {r: {t: c + 1 for t, c in boards.items()} for r, boards in expected.items()}
-    found, rejected = identify(detections, projections, shape)
+    found, rejected, assigned = identify(detections, projections, shape)
     assert rejected == [(9, 1)]
+    assert assigned == {(r, i): name for r in expected if r != 12 for i, name in enumerate("ba") if (r, i) != (9, 1)}
     assert list(found["a"]) == [r for r in expected if r not in (9, 12)]
     assert list(found["b"]) == [r for r in expected if r != 12]
     for target, views in found.items():

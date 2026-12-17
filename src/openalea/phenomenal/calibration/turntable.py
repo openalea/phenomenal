@@ -80,15 +80,12 @@ def identify(detections, projections, shape, tolerance=0.25):
             distance between two corners on the image
 
     Returns:
-        a {board: {rotation: corners}} dict, with corners in the order of the projections, and
-        the list of the (rotation, index) of the detections that are far from all projections
+        found: a {board: {rotation: corners}} dict, with corners in the order of the projections
+        rejected: the list of the (rotation, index) of the detections that are far from all
+            projections
+        assigned: a {(rotation, index): board} dict, which detection is which chessboard (to
+            follow a detection back to its track)
     """
-    found, rejected, _ = _identify_detections(detections, projections, shape, tolerance)
-    return found, rejected
-
-
-def _identify_detections(detections, projections, shape, tolerance):
-    """identify, and the {(rotation, index): board} of the detections identified"""
     found, rejected, assigned = {}, [], {}
     for rotation in sorted(detections):
         choices = []
@@ -390,15 +387,14 @@ def _fit(calibration, name, image_points, views, max_iterations=50, max_obliquit
 def _identify(calibration, name, detections, shape, tolerance):
     """Identify the detections of a camera by the projections of the targets of a calibration
 
-    Returns found, rejected (see identify) and the {(rotation, index): target} of the detections
-    identified
+    Returns found, rejected and assigned (see identify)
     """
     projections = {
         r: {k: calibration.get_target_projected(name, k, r) for k in calibration._targets}
         for r, boards in detections.items()
         if len(boards) > 0
     }
-    return _identify_detections(detections, projections, shape, tolerance)
+    return identify(detections, projections, shape, tolerance)
 
 
 def calibrate_turntable(tracks, focal_length, image_size, square_size, shape, clockwise=True,
@@ -524,8 +520,8 @@ def calibrate_camera(board_tracks, camera, clockwise=True, min_views=3, toleranc
     Returns
     -------
     calibration, rejected
-        a `CalibrationSolver` of the camera alone, that defines the world frame (see
-        `Calibration`), and the list of the (rotation, track) of the detections that fit no
+        a calibration of the camera alone, that defines the world frame (see `Calibration`) and
+        can be fitted again (it is a `CalibrationSolver` for now), and the list of the (rotation, track) of the detections that fit no
         chessboard. If the images do not tell the axis of rotation (a single image, for example),
         the calibration is a `CalibrationCamera` with the focal length of board_tracks only, not
         placed, and nothing is rejected.
