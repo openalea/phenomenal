@@ -29,6 +29,7 @@ from .image import _imshow
 # ==============================================================================
 
 __all__ = [
+    "show_camera_pose",
     "show_detections",
     "show_detection_summary",
     "show_identification",
@@ -222,6 +223,88 @@ def show_tracks(board_tracks, camera, ax=None):
     ax.set_box_aspect(None, zoom=0.85)  # room for the labels, which a tight figure would cut
     ax.set_title(f"{camera}: tracks")
     ax.legend(fontsize=8)
+    return ax
+
+
+def show_camera_pose(calibration, camera, board_tracks=None, rotation=0, ax=None):
+    """Show where a camera and the chessboards are, seen from above
+
+    For a placed camera, the view is the world frame from above (see `Calibration`): the
+    cameras of the calibration, the chessboards before the turntable rotates, and the axis of
+    rotation (+). A camera that is not placed (calibrated from a single image: see
+    `Calibration.is_placed`) has no position in the world: with board_tracks, the chessboards
+    found on its image are shown in its own frame instead (X along the width of the images, Y
+    along their height, the camera at the origin), placed from their corners and the focal
+    length. Without board_tracks, the plot only says that the camera is not placed.
+
+    Parameters
+    ----------
+    calibration : openalea.phenomenal.calibration.Calibration
+        for example the result of `calibrate_camera`
+    camera : str
+    board_tracks : openalea.phenomenal.calibration.BoardTracks, optional
+        the tracks the calibration is made from: needed for a camera that is not placed. It also
+        gives the colours of the chessboards (in the order they are declared, as
+        `show_identification`)
+    rotation : float
+        rotation (degrees) of the image used for a camera that is not placed
+    ax : matplotlib Axes, optional
+
+    Returns
+    -------
+    the Axes
+    """
+    if ax is None:
+        ax = plt.figure(figsize=(5, 5)).add_subplot()
+    order = list(board_tracks.boards) if board_tracks is not None else []
+    order += [t for t in calibration._targets if t not in order]
+    colours = {name: f"C{k}" for k, name in enumerate(order)}
+    if calibration.is_placed(camera):
+        for name, other in calibration._cameras.items():
+            if other.placed:
+                ax.plot(other._pos_x, other._pos_y, "s", color="k" if name == camera else "grey")
+                ax.annotate(f"{name} camera", (other._pos_x, other._pos_y), textcoords="offset points", xytext=(5, 5))
+        for name in calibration._targets:
+            xyz = calibration.get_target_points(name)
+            ax.plot(*xyz[:, :2].T, ".", color=colours[name], markersize=2, label=f"chessboard {name}")
+        ax.plot(0, 0, "k+", markersize=15)
+        ax.set_xlabel("X")
+        ax.set_ylabel("Y")
+        ax.set_title(f"{camera}: seen from above")
+    elif board_tracks is not None:
+        from ..calibration.boards import _rotation_key
+        from ..calibration.turntable import estimate_poses
+
+        key = _rotation_key(rotation)
+        points = next(iter(board_tracks.boards.values())).points
+        names = board_tracks.names(camera)
+        ax.plot(0, 0, "ks")
+        ax.annotate(f"{camera} camera", (0, 0), textcoords="offset points", xytext=(5, 5))
+        found = 0
+        for k, track in enumerate(board_tracks.tracks(camera)):
+            if key not in track:
+                continue
+            (rvec, tvec), _ = estimate_poses({key: track[key]}, points, board_tracks.focal_length(camera),
+                                             board_tracks.image_size(camera))[key]
+            xyz = points @ cv2.Rodrigues(rvec)[0].T + numpy.ravel(tvec)
+            name = names[k]
+            ax.plot(*xyz[:, :2].T, ".", color=colours.get(name, "grey"), markersize=2,
+                    label=f"chessboard {name or '?'} (track {k}), at {numpy.ravel(tvec)[2]:.0f} from the camera")
+            found += 1
+        ax.invert_yaxis()  # Y downwards, as on the images
+        ax.set_xlabel("X (width of the images)")
+        ax.set_ylabel("Y (height of the images)")
+        ax.set_title(f"{camera}: not placed, its frame (rotation {rotation:g}: {found} chessboard(s))")
+    else:
+        ax.text(0.5, 0.5, f"camera {camera} is not placed\n(its focal length only)", ha="center", va="center",
+                transform=ax.transAxes)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.set_title(f"{camera}: not placed")
+        return ax
+    ax.axis("equal")
+    if ax.get_legend_handles_labels()[0]:
+        ax.legend(fontsize=8)
     return ax
 
 

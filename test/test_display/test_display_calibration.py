@@ -73,3 +73,29 @@ def test_show_detection_summary():
     assert list(ax.get_yticks()) == [0, 1, 2]
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["side: 4 images, every 3 degrees", "top: 1 image"]
     matplotlib.pyplot.close("all")
+
+
+def test_show_camera_pose():
+    from openalea.phenomenal.calibration import CalibrationSolver
+    from openalea.phenomenal.calibration.object import CalibrationCamera, CalibrationFrame
+
+    camera = CalibrationCamera()
+    camera._width_image, camera._height_image, camera._focal_length_x, camera._aspect_ratio = 100, 80, 1000, 1
+    camera._pos_x, camera._pos_y, camera._pos_z, camera._rot_x, camera._rot_y, camera._rot_z = 0, -500, 0, 0, 0, 0
+    board = CalibrationFrame.from_tuple((0, 0, 0, 0, 0, 0))
+    points = numpy.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], dtype=float)
+    placed = CalibrationSolver(cameras={"side": camera}, targets={"south": board}, target_points={"south": points},
+                               reference_camera="side")
+    ax = phm_display.show_camera_pose(placed, "side", board_tracks())
+    assert ax.get_title() == "side: seen from above"
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["chessboard south"]
+    assert ax.lines[1].get_color() == "C0"  # south: the first board declared
+
+    unplaced = CalibrationSolver(cameras={"side": CalibrationCamera()}, reference_camera="side")
+    unplaced._cameras["side"]._focal_length_x = 1000
+    ax = phm_display.show_camera_pose(unplaced, "side")
+    assert ax.get_title() == "side: not placed" and "not placed" in ax.texts[0].get_text()
+    ax = phm_display.show_camera_pose(unplaced, "side", board_tracks())  # rotation 0: track 0 only
+    assert ax.get_title() == "side: not placed, its frame (rotation 0: 1 chessboard(s))"
+    assert [t.get_text() for t in ax.get_legend().get_texts()][0].startswith("chessboard south (track 0), at ")
+    matplotlib.pyplot.close("all")
