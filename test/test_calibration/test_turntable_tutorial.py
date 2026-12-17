@@ -1,5 +1,5 @@
 """The computations of the tutorials on chessboards and on one camera
-(doc/examples/Calibration_boardtracks.ipynb, Calibration_one_camera.ipynb)"""
+(doc/examples/Calibration_boardtracks.ipynb, Calibration_camera_poses.ipynb)"""
 
 import pytest
 
