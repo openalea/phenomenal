@@ -8,8 +8,8 @@
 #
 # ==============================================================================
 """
-Chessboards on a turntable, seen by one camera
-==============================================
+Calibration of a single camera - tracked corners on a turntable system
+======================================================================
 
 What the images of one fixed camera tell in 3D, when chessboards turn in front of it by known
 angles: the axis of rotation, where the camera and the chessboards are, which detection is which
@@ -64,52 +64,7 @@ __all__ = [
 ]
 
 # ------------------------------------------------------------------------------
-# chessboards
-
-
-def identify(detections, projections, shape, tolerance=0.25):
-    """Find which chessboard is which, and the order of their corners, from their expected positions
-
-    Args:
-        detections: a {rotation: [corners, ...], ...} dict of the corners of each chessboard found
-            by one camera
-        projections: a {rotation: {board: corners, ...}, ...} dict of the expected corners, in
-            the order of `board_points`
-        shape: number of corners along the width and the height of the chessboards
-        tolerance: maximal mean distance between detected and expected corners, relative to the
-            distance between two corners on the image
-
-    Returns:
-        found: a {board: {rotation: corners}} dict, with corners in the order of the projections
-        rejected: the list of the (rotation, index) of the detections that are far from all
-            projections
-        assigned: a {(rotation, index): board} dict, which detection is which chessboard (to
-            follow a detection back to its track)
-    """
-    found, rejected, assigned = {}, [], {}
-    for rotation in sorted(detections):
-        choices = []
-        boards = [front_corners(c, shape) for c in detections[rotation]]
-        for i, board in enumerate(boards):
-            spacing = _spacing(board, shape)
-            for name, uv in projections.get(rotation, {}).items():
-                for order in corner_orders(shape):
-                    error = numpy.linalg.norm(board[order] - uv, axis=1).mean() / spacing
-                    if error < tolerance:
-                        choices.append((error, i, name, order))
-        used_boards, used_names = set(), set()
-        for _, i, name, order in sorted(choices, key=lambda c: c[0]):
-            if i not in used_boards and name not in used_names:
-                found.setdefault(name, {})[rotation] = boards[i][order]
-                assigned[rotation, i] = name
-                used_boards.add(i)
-                used_names.add(name)
-        rejected += [(rotation, i) for i in range(len(boards)) if i not in used_boards]
-    return found, rejected, assigned
-
-
-# ------------------------------------------------------------------------------
-# camera
+# steps, in the order calibrate_turntable uses them
 
 
 def estimate_poses(views, points, focal_length, image_size):
@@ -291,43 +246,6 @@ def _turntable_frames(axis, fits, data):
     return camera, targets, convention
 
 
-def single_camera_solver(name, camera, focal_length, image_size, boards, points, clockwise=True,
-                         frame_convention="position", image_points=None):
-    """A CalibrationSolver of one camera, its own reference, from frames (see estimate_turntable)
-
-    Args:
-        name: name of the camera
-        camera: Frame of the camera, in the world frame
-        focal_length: focal length of the camera (pixels)
-        image_size: (width, height) of the images
-        boards: {target: Frame} of the chessboards, before any rotation
-        points: corners of a chessboard in its frame (see board_points)
-        clockwise: is the turntable rotating clockwise, seen from above?
-        frame_convention: how the camera defines the world frame (see Calibration)
-        image_points: {target: {rotation: corners}}, the corners of each chessboard on the images
-
-    Returns:
-        a CalibrationSolver
-    """
-    calibration_camera = CalibrationCamera()
-    calibration_camera.set_frame(camera)
-    calibration_camera._width_image, calibration_camera._height_image = image_size
-    calibration_camera._focal_length_x, calibration_camera._aspect_ratio = focal_length, 1
-    targets = {}
-    for k, board in boards.items():
-        targets[k] = CalibrationFrame()
-        targets[k].set_frame(board)
-    return CalibrationSolver(
-        cameras={name: calibration_camera},
-        targets=targets,
-        target_points={k: points for k in targets},
-        image_points={name: {k: (image_points or {}).get(k, {}) for k in targets}},
-        reference_camera=name,
-        clockwise_rotation=clockwise,
-        frame_convention=frame_convention,
-    )
-
-
 def rank_solutions(solutions, image_points, points, focal_length, image_size, clockwise=True, ratio=3):
     """Sort the solutions of estimate_turntable, the one whose projections are closest to the corners first
 
@@ -373,6 +291,43 @@ def rank_solutions(solutions, image_points, points, focal_length, image_size, cl
     return ranked
 
 
+def single_camera_solver(name, camera, focal_length, image_size, boards, points, clockwise=True,
+                         frame_convention="position", image_points=None):
+    """A CalibrationSolver of one camera, its own reference, from frames (see estimate_turntable)
+
+    Args:
+        name: name of the camera
+        camera: Frame of the camera, in the world frame
+        focal_length: focal length of the camera (pixels)
+        image_size: (width, height) of the images
+        boards: {target: Frame} of the chessboards, before any rotation
+        points: corners of a chessboard in its frame (see board_points)
+        clockwise: is the turntable rotating clockwise, seen from above?
+        frame_convention: how the camera defines the world frame (see Calibration)
+        image_points: {target: {rotation: corners}}, the corners of each chessboard on the images
+
+    Returns:
+        a CalibrationSolver
+    """
+    calibration_camera = CalibrationCamera()
+    calibration_camera.set_frame(camera)
+    calibration_camera._width_image, calibration_camera._height_image = image_size
+    calibration_camera._focal_length_x, calibration_camera._aspect_ratio = focal_length, 1
+    targets = {}
+    for k, board in boards.items():
+        targets[k] = CalibrationFrame()
+        targets[k].set_frame(board)
+    return CalibrationSolver(
+        cameras={name: calibration_camera},
+        targets=targets,
+        target_points={k: points for k in targets},
+        image_points={name: {k: (image_points or {}).get(k, {}) for k in targets}},
+        reference_camera=name,
+        clockwise_rotation=clockwise,
+        frame_convention=frame_convention,
+    )
+
+
 def _fit(calibration, name, image_points, views, max_iterations=50, max_obliquity=None, max_error=None):
     """Fit the camera and the targets on at most `views` images of each target"""
     calibration.set_values(
@@ -382,6 +337,47 @@ def _fit(calibration, name, image_points, views, max_iterations=50, max_obliquit
         fit_angle_factor=False, fit_aspect_ratio=False, verbose=False,
         max_iterations=max_iterations, max_obliquity=max_obliquity, max_error=max_error,
     )
+
+
+def identify(detections, projections, shape, tolerance=0.25):
+    """Find which chessboard is which, and the order of their corners, from their expected positions
+
+    Args:
+        detections: a {rotation: [corners, ...], ...} dict of the corners of each chessboard found
+            by one camera
+        projections: a {rotation: {board: corners, ...}, ...} dict of the expected corners, in
+            the order of `board_points`
+        shape: number of corners along the width and the height of the chessboards
+        tolerance: maximal mean distance between detected and expected corners, relative to the
+            distance between two corners on the image
+
+    Returns:
+        found: a {board: {rotation: corners}} dict, with corners in the order of the projections
+        rejected: the list of the (rotation, index) of the detections that are far from all
+            projections
+        assigned: a {(rotation, index): board} dict, which detection is which chessboard (to
+            follow a detection back to its track)
+    """
+    found, rejected, assigned = {}, [], {}
+    for rotation in sorted(detections):
+        choices = []
+        boards = [front_corners(c, shape) for c in detections[rotation]]
+        for i, board in enumerate(boards):
+            spacing = _spacing(board, shape)
+            for name, uv in projections.get(rotation, {}).items():
+                for order in corner_orders(shape):
+                    error = numpy.linalg.norm(board[order] - uv, axis=1).mean() / spacing
+                    if error < tolerance:
+                        choices.append((error, i, name, order))
+        used_boards, used_names = set(), set()
+        for _, i, name, order in sorted(choices, key=lambda c: c[0]):
+            if i not in used_boards and name not in used_names:
+                found.setdefault(name, {})[rotation] = boards[i][order]
+                assigned[rotation, i] = name
+                used_boards.add(i)
+                used_names.add(name)
+        rejected += [(rotation, i) for i in range(len(boards)) if i not in used_boards]
+    return found, rejected, assigned
 
 
 def _identify(calibration, name, detections, shape, tolerance):
@@ -395,6 +391,10 @@ def _identify(calibration, name, detections, shape, tolerance):
         if len(boards) > 0
     }
     return identify(detections, projections, shape, tolerance)
+
+
+# ------------------------------------------------------------------------------
+# macros
 
 
 def calibrate_turntable(tracks, focal_length, image_size, square_size, shape, clockwise=True,
@@ -491,7 +491,6 @@ def calibrate_turntable(tracks, focal_length, image_size, square_size, shape, cl
     return best, [(r, owners[r][i]) for r, i in rejected], boards
 
 
-# ------------------------------------------------------------------------------
 # on a BoardTracks
 
 
