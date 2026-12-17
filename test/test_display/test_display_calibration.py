@@ -84,18 +84,20 @@ def test_show_camera_pose():
     camera._pos_x, camera._pos_y, camera._pos_z, camera._rot_x, camera._rot_y, camera._rot_z = 0, -500, 0, 0, 0, 0
     board = CalibrationFrame.from_tuple((0, 0, 0, 0, 0, 0))
     points = numpy.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], dtype=float)
-    placed = CalibrationSolver(cameras={"side": camera}, targets={"south": board}, target_points={"south": points},
+    above = CalibrationCamera.from_json(dict(vars(camera), _pos_y=0, _pos_z=2000))
+    placed = CalibrationSolver(cameras={"side": camera, "top": above}, targets={"south": board}, target_points={"south": points},
                                reference_camera="side")
-    ax = phm_display.show_camera_pose(placed, "side", board_tracks())
-    assert ax.get_title() == "side: seen from above"
+    ax = phm_display.show_camera_pose(placed, board_tracks())
+    assert ax.get_title() == "seen from above (reference camera: side)"
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["chessboard south"]
-    assert ax.lines[1].get_color() == "C0"  # south: the first board declared
+    assert [line.get_color() for line in ax.lines[:2]] == ["k", "grey"]  # the reference camera in black
+    assert ax.lines[2].get_color() == "C0"  # south: the first board declared
 
     unplaced = CalibrationSolver(cameras={"side": CalibrationCamera()}, reference_camera="side")
     unplaced._cameras["side"]._focal_length_x = 1000
-    ax = phm_display.show_camera_pose(unplaced, "side")
+    ax = phm_display.show_camera_pose(unplaced)
     assert ax.get_title() == "side: not placed" and "not placed" in ax.texts[0].get_text()
-    ax = phm_display.show_camera_pose(unplaced, "side", board_tracks())  # rotation 0: track 0 only
+    ax = phm_display.show_camera_pose(unplaced, board_tracks())  # rotation 0: track 0 only
     assert ax.get_title() == "side: not placed, its frame (rotation 0: 1 chessboard(s))"
     assert [t.get_text() for t in ax.get_legend().get_texts()][0].startswith("chessboard south (track 0), at ")
     matplotlib.pyplot.close("all")

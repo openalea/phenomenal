@@ -226,28 +226,28 @@ def show_tracks(board_tracks, camera, ax=None):
     return ax
 
 
-def show_camera_pose(calibration, camera, board_tracks=None, rotation=0, ax=None):
-    """Show where a camera and the chessboards are, seen from above
+def show_camera_pose(calibration, board_tracks=None, rotation=0, ax=None):
+    """Show where the cameras and the chessboards of a calibration are, seen from above
 
-    For a placed camera, the view is the world frame from above (see `Calibration`): the
-    cameras of the calibration, the chessboards before the turntable rotates, and the axis of
-    rotation (+). A camera that is not placed (calibrated from a single image: see
-    `Calibration.is_placed`) has no position in the world: with board_tracks, the chessboards
-    found on its image are shown in its own frame instead (X along the width of the images, Y
-    along their height, the camera at the origin), placed from their corners and the focal
-    length. Without board_tracks, the plot only says that the camera is not placed.
+    The view is the world frame from above (see `Calibration`): the cameras of the calibration
+    (the reference camera in black, the others in grey), the chessboards before the turntable
+    rotates, and the axis of rotation (+). If the reference camera is not placed (calibrated
+    from a single image: see `Calibration.is_placed`), there is no world frame: with
+    board_tracks, the chessboards found on its image are shown in its own frame instead (X along
+    the width of the images, Y along their height, the camera at the origin), placed from their
+    corners and the focal length. Without board_tracks, the plot only says that the camera is
+    not placed.
 
     Parameters
     ----------
     calibration : openalea.phenomenal.calibration.Calibration
-        for example the result of `calibrate_camera`
-    camera : str
+        for example the result of `calibrate_camera`, or of the calibration of several cameras
     board_tracks : openalea.phenomenal.calibration.BoardTracks, optional
         the tracks the calibration is made from: needed for a camera that is not placed. It also
         gives the colours of the chessboards (in the order they are declared, as
         `show_identification`)
     rotation : float
-        rotation (degrees) of the image used for a camera that is not placed
+        rotation (degrees) of the image used for a reference camera that is not placed
     ax : matplotlib Axes, optional
 
     Returns
@@ -259,18 +259,20 @@ def show_camera_pose(calibration, camera, board_tracks=None, rotation=0, ax=None
     order = list(board_tracks.boards) if board_tracks is not None else []
     order += [t for t in calibration._targets if t not in order]
     colours = {name: f"C{k}" for k, name in enumerate(order)}
+    camera = calibration.reference_camera
     if calibration.is_placed(camera):
         for name, other in calibration._cameras.items():
             if other.placed:
                 ax.plot(other._pos_x, other._pos_y, "s", color="k" if name == camera else "grey")
-                ax.annotate(f"{name} camera", (other._pos_x, other._pos_y), textcoords="offset points", xytext=(5, 5))
+                ax.annotate(f"{name} camera", (other._pos_x, other._pos_y), textcoords="offset points", xytext=(5, 5),
+                            color="k" if name == camera else "grey")
         for name in calibration._targets:
             xyz = calibration.get_target_points(name)
             ax.plot(*xyz[:, :2].T, ".", color=colours[name], markersize=2, label=f"chessboard {name}")
         ax.plot(0, 0, "k+", markersize=15)
         ax.set_xlabel("X")
         ax.set_ylabel("Y")
-        ax.set_title(f"{camera}: seen from above")
+        ax.set_title(f"seen from above (reference camera: {camera})")
     elif board_tracks is not None:
         from ..calibration.boards import _rotation_key
         from ..calibration.turntable import estimate_poses
