@@ -101,7 +101,14 @@ class CalibrationFrame(object):
         extrinsic[:3, 3] = fr.local_point((0, 0, 0))
         return extrinsic[:3, ]
 
+    @property
+    def placed(self):
+        """Is the position of the frame known? (a camera with only its focal length is not placed)"""
+        return self._pos_x is not None
+
     def __str__(self):
+        if not self.placed:
+            return '\tnot placed\n\n'
         out = ''
         out += '\tPosition X : ' + str(self._pos_x) + '\n'
         out += '\tPosition Y : ' + str(self._pos_y) + '\n'
@@ -156,8 +163,9 @@ class CalibrationCamera(CalibrationFrame):
         fmm = numpy.round(self._focal_length_x / max(self._width_image, self._height_image) * 36)
         out += '\tFocal length X : ' + str(self._focal_length_x) + ' (' + str(fmm) + 'mm)\n'
         out += '\tPixel aspect ratio : ' + str(self._aspect_ratio) + '\n'
-        out += '\tPixel size at origin : ' + str(self.pixel_size_at_origin) + '\n'
-        out += '\tdistance to origin : ' + str(self.distance_to_origin) + '\n'
+        if self.placed:
+            out += '\tPixel size at origin : ' + str(self.pixel_size_at_origin) + '\n'
+            out += '\tdistance to origin : ' + str(self.distance_to_origin) + '\n'
         if self._width_image is not None:
             out += '\tOptical Center X : ' + str(self._width_image / 2.0) + '\n'
             out += '\tOptical Center Y : ' + str(self._height_image / 2.0)
@@ -485,6 +493,11 @@ class Calibration(object):
 
     def get_image_shape(self, id_camera):
         return self._cameras[id_camera].image_shape()
+
+    def is_placed(self, id_camera):
+        """Is the position of a camera known? (not for a camera calibrated from a single image: see
+        turntable.calibrate_camera)"""
+        return self._cameras[id_camera].placed
 
     def world_frame(self, camera):
         """World frame defined by an alternative camera positioned in the current reference camera world frame"""

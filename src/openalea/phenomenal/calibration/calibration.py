@@ -732,6 +732,9 @@ class CalibrationSolver(Calibration):
         self._nb_image_points = 0
         self.oblique = []  # (camera, target, rotation) of the images not used because of too high obliquity, see calibrate
         self.imprecise = []  # idem for images with too high imprecision of corner detection
+        # (camera, rotation, track) of the detections that fit no target (a wrong rotation, or a wrong detection): they
+        # are not in the image points (see turntable.calibrate_camera)
+        self.rejected = []
 
         self.set_values(image_points= image_points)
 
@@ -863,6 +866,7 @@ class CalibrationSolver(Calibration):
         # the keys of the targets are strings in JSON
         c.oblique = [(camera, str(target), r) for camera, target, r in save_class.get('oblique', [])]
         c.imprecise = [(camera, str(target), r) for camera, target, r in save_class.get('imprecise', [])]
+        c.rejected = [tuple(x) for x in save_class.get('rejected', [])]
         c._count_points()
         return c
 
@@ -871,7 +875,7 @@ class CalibrationSolver(Calibration):
 
         Returns:
             the dict of Calibration.to_dict, with the target points, the image points and the images not used
-            (oblique and imprecise)
+            (oblique and imprecise), and the detections that fit no target (rejected)
         """
         save_class = super().to_dict()
         save_class['target_points'] = {k: numpy.asarray(v).tolist() for k, v in self._targets_points.items()}
@@ -881,6 +885,7 @@ class CalibrationSolver(Calibration):
             for camera, targets in self._image_points.items()}
         save_class['oblique'] = [list(x) for x in self.oblique]
         save_class['imprecise'] = [list(x) for x in self.imprecise]
+        save_class['rejected'] = [list(x) for x in self.rejected]
         return save_class
 
     @staticmethod
