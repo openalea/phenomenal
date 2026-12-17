@@ -43,7 +43,11 @@ def test_track_boards():
     detections, sizes = tutorial_detections()
     saved = tutorial_board_tracks()
     tracked = phm_calib.track_boards(detections, sizes, tutorial_boards())
-    assert tracked.to_json() == saved.to_json()
+    # the focal lengths are compared with a tolerance: their last digits change with the platform
+    found, expected = tracked.to_json(), saved.to_json()
+    for camera, data in expected["cameras"].items():
+        assert found["cameras"][camera].pop("focal_length") == pytest.approx(data.pop("focal_length"), rel=1e-9)
+    assert found == expected
     assert [len(t) for t in saved.tracks("side")] == [45, 45]
     assert saved.names("side") == [None, "south"]  # seen at 0 degrees
     assert saved.names("top") == ["north", "south"]  # top and bottom of the image
