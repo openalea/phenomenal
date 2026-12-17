@@ -7,6 +7,7 @@ Usage
    examples/Binarization
    examples/McCormick_Validation
    examples/Synthetic_Validation
+   examples/Calibration_boardtracks
    examples/Calibration
    examples/Multi-view reconstruction and Meshing
    examples/Pipeline from point cloud file
