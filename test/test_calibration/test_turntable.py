@@ -4,11 +4,15 @@ import warnings
 
 import numpy
 import pytest
-from test_boards import check, detections, focal_of
+from test_boards import check, detections, focal_of, synthetic_tracks
 from turntable_system import POINTS, SHAPE, SIZES, SQUARE, image_points, setup
 
 from openalea.phenomenal.calibration.boards import corner_orders, track
+from openalea.phenomenal.calibration.calibration import CalibrationSolver
+from openalea.phenomenal.calibration.object import BoardTracks, CalibrationCamera
 from openalea.phenomenal.calibration.turntable import (
+    calibrate_camera,
+    calibrate_cameras,
     calibrate_turntable,
     estimate_poses,
     estimate_turntable,
@@ -156,3 +160,60 @@ def test_errors():
     with pytest.raises(ValueError, match="successive"):
         calibrate_turntable([{0: POINTS[:, :2]}], 4000, SIZES["side"], SQUARE, SHAPE)
 
+
+# on a BoardTracks
+
+
+def check_names(calibration, solver, camera, views):
+    """The chessboards found are those of their names"""
+    for name, found in solver._image_points[camera].items():
+        rotation, uv = next(iter(found.items()))
+        assert any(numpy.allclose(views[camera][name][rotation][order], uv) for order in corner_orders(SHAPE))
+        truth = calibration.get_target_projected(camera, name, rotation)
+        projected = solver.get_target_projected(camera, name, rotation)
+        assert min(numpy.linalg.norm(projected[order] - truth, axis=-1).mean() for order in corner_orders(SHAPE)) < 1
+
+
+def test_calibrate_camera():
+    hints = {"blue": {"cardinal": {"top": "right"}, "seen": {"side": 90}}, "red": {"cardinal": {"top": "left"}}}
+    calibration, views, tracked = synthetic_tracks(hints)
+    assert tracked.names("side") == ["blue", None]
+    assert sorted(tracked.names("top")) == ["blue", "red"]
+    calibrations, rejected = calibrate_cameras(tracked)
+    assert rejected == []
+    for camera in ("side", "top"):
+        solver = calibrations[camera]
+        assert isinstance(solver, CalibrationSolver)
+        assert sorted(solver._targets) == ["blue", "red"]  # on the side camera, red is the one left
+        assert sorted(solver.calibration_statistics[camera]["target_images"]) == ["blue", "red"]
+        check_names(calibration, solver, camera, views)
+
+
+def test_calibrate_camera_unnamed():
+    calibration, views, tracked = synthetic_tracks({}, cameras=("top",))
+    with pytest.warns(UserWarning, match="not named"):
+        solver, _ = calibrate_camera(tracked, "top")
+    assert sorted(solver._targets) == [0, 1]
+
+
+def test_calibrate_camera_conflict():
+    """Two tracks of one chessboard, named differently"""
+    calibration, views, tracked = synthetic_tracks({}, cameras=("top",))
+    first = tracked.tracks("top")[0]
+    rotations = list(first)
+    halves = [{r: first[r] for r in rotations[:30]}, {r: first[r] for r in rotations[30:]}]
+    tracked.add_camera("top", SIZES["top"], tracked.focal_length("top"), halves + tracked.tracks("top")[1:],
+                       [["blue"], ["red"], ["blue", "red"]])
+    with pytest.raises(ValueError, match="one chessboard has tracks named"):
+        calibrate_camera(tracked, "top")
+
+
+def test_calibrate_camera_one_image():
+    """One image: the focal length only"""
+    calibration, views, tracked = synthetic_tracks({})
+    single = BoardTracks(tracked.boards.values())
+    single.add_camera("top", SIZES["top"], 4500, [{0: t[0]} for t in tracked.tracks("top") if 0 in t])
+    camera, rejected = calibrate_camera(single, "top")
+    assert isinstance(camera, CalibrationCamera) and rejected == []
+    assert camera._focal_length_x == 4500 and (camera._width_image, camera._height_image) == SIZES["top"]
+    assert camera._pos_x is None

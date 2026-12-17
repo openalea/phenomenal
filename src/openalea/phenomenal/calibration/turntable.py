@@ -15,8 +15,11 @@ What the images of one fixed camera tell in 3D, when chessboards turn in front o
 angles: the axis of rotation, where the camera and the chessboards are, which detection is which
 chessboard, and which detections do not fit (a wrong rotation, or a wrong detection). It starts
 from the tracks of the chessboards and an estimate of the focal length (step 1, module
-`boards`). The functions take plain inputs (arrays, dicts of rotations): `boards.calibrate_camera`
-uses them on a `BoardTracks`.
+`boards`). The functions take plain inputs (arrays, dicts of rotations), except
+:func:`calibrate_camera` (or :func:`calibrate_cameras` for all of them), which uses them on a
+`BoardTracks` and names the chessboards after its tracks. A camera with a single image, or whose
+chessboards do not tell the axis, only gets its focal length (a `CalibrationCamera` that is not
+placed).
 
 Nothing is assumed on the position of the camera and chessboards. The chessboards are all the
 same, and rigid. A camera above the turntable, even on its axis, is calibrated as one beside it.
@@ -50,6 +53,8 @@ from .object import CalibrationCamera, CalibrationFrame
 from .boards import _detections_and_tracks, _matrix, _some, _spacing, board_points, corner_orders, front_corners
 
 __all__ = [
+    "calibrate_camera",
+    "calibrate_cameras",
     "calibrate_turntable",
     "estimate_poses",
     "estimate_turntable",
@@ -488,3 +493,95 @@ def calibrate_turntable(tracks, focal_length, image_size, square_size, shape, cl
         votes.setdefault(owners[r][i], []).append(target)
     boards = {k: max(set(v), key=v.count) for k, v in votes.items()}
     return best, [(r, owners[r][i]) for r, i in rejected], boards
+
+
+# ------------------------------------------------------------------------------
+# on a BoardTracks
+
+
+def _focal_only(board_tracks, camera):
+    """A CalibrationCamera with the image size and the focal length of a camera, not placed"""
+    placed = CalibrationCamera()
+    placed._width_image, placed._height_image = board_tracks.image_size(camera)
+    placed._focal_length_x, placed._aspect_ratio = board_tracks.focal_length(camera), 1
+    return placed
+
+
+def calibrate_camera(board_tracks, camera, clockwise=True, min_views=3, tolerance=0.25, max_error=1,
+                     max_obliquity=None, seed=0):
+    """Calibrate one camera from the tracks of the chessboards turning in front of it
+
+    See `calibrate_turntable` for the steps and the parameters. The chessboards found
+    get the names of the boards declared, from the names of their tracks: a chessboard none of
+    whose tracks is named gets the name left, if there is only one. Others keep a number.
+
+    Parameters
+    ----------
+    board_tracks : BoardTracks
+    camera : str
+        name of the camera
+
+    Returns
+    -------
+    calibration, rejected
+        a `CalibrationSolver` of the camera alone, that defines the world frame (see
+        `Calibration`), and the list of the (rotation, track) of the detections that fit no
+        chessboard. If the images do not tell the axis of rotation (a single image, for example),
+        the calibration is a `CalibrationCamera` with the focal length of board_tracks only, not
+        placed, and nothing is rejected.
+    """
+    shape, square_size = board_tracks.model()
+    tracks = board_tracks.tracks(camera)
+    if all(len(t) < min_views for t in tracks):  # a single image, for example
+        return _focal_only(board_tracks, camera), []
+    try:
+        solver, rejected, chessboards = calibrate_turntable(
+            tracks, board_tracks.focal_length(camera), board_tracks.image_size(camera), square_size, shape,
+            clockwise, name=camera, min_views=min_views, tolerance=tolerance, max_error=max_error,
+            max_obliquity=max_obliquity, seed=seed,
+        )
+    except ValueError as error:
+        warnings.warn(f"camera {camera}: {error}: only its focal length is known", stacklevel=2)
+        return _focal_only(board_tracks, camera), []
+
+    names = {}
+    for k, name in enumerate(board_tracks.names(camera)):
+        if name is None or k not in chessboards:
+            continue
+        target = chessboards[k]
+        if names.get(target, name) != name:
+            raise ValueError(f"camera {camera}: one chessboard has tracks named {names[target]} and {name}")
+        names[target] = name
+    for name in set(names.values()):
+        if list(names.values()).count(name) > 1:
+            raise ValueError(f"camera {camera}: two chessboards have tracks named {name}")
+    unnamed = [t for t in solver._targets if t not in names]
+    left = [b for b in board_tracks.boards if b not in names.values()]
+    if len(unnamed) == 1 and len(left) == 1:
+        names[unnamed[0]] = left[0]
+    elif unnamed and left:
+        warnings.warn(f"camera {camera}: chessboards {unnamed} are not named (no hint tells which of "
+                      f"{', '.join(left)} they are)", stacklevel=2)
+    solver.rename_targets(names)
+    return solver, rejected
+
+
+def calibrate_cameras(board_tracks, **kwargs):
+    """calibrate_camera for all the cameras
+
+    Parameters
+    ----------
+    board_tracks : BoardTracks
+    kwargs : parameters of calibrate_camera
+
+    Returns
+    -------
+    calibrations, rejected
+        {camera: calibration} (see calibrate_camera) and the list of the (camera, rotation, track)
+        of the detections that fit no chessboard
+    """
+    calibrations, rejected = {}, []
+    for camera in board_tracks.cameras:
+        calibrations[camera], wrong = calibrate_camera(board_tracks, camera, **kwargs)
+        rejected += [(camera, r, k) for r, k in wrong]
+    return calibrations, rejected
