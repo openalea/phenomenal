@@ -36,6 +36,7 @@ Chessboards on a turntable
    :toctree: generated/
 
     boards
+    identification
     turntable
 
 Frame
@@ -65,6 +66,7 @@ from .frame import *
 from .transformations import *
 from .turntable import *
 from .boards import *
+from .identification import *
 
 # ==============================================================================
 __all__ = [s for s in dir() if not s.startswith("_")]
