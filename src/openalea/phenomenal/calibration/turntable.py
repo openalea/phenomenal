@@ -52,7 +52,7 @@ import numpy
 from .frame import Frame
 from .object import Calibration, CalibrationCamera, CalibrationFrame
 from .boards import _detections_and_tracks, _matrix, _some, _spacing, board_points, corner_orders
-from .identification import _distances, _identify
+from .identification import _chessboards_of_tracks, _distances, _identify
 
 __all__ = [
     "estimate_camera_layout",
@@ -464,11 +464,7 @@ def turntable_layout(tracks, focal_length, image_size, square_size, shape, clock
     # detections of a chessboard seen too few times are rejected too
     rejected = sorted(rejected + [key for key, target in assigned.items() if target not in found])
     assigned = {key: target for key, target in assigned.items() if target in found}
-    # each track is the chessboard that most of its detections are
-    votes = {}
-    for (r, i), target in assigned.items():
-        votes.setdefault(owners[r][i], []).append(target)
-    boards = {k: max(set(v), key=v.count) for k, v in votes.items()}
+    boards = _chessboards_of_tracks(assigned, owners)
     rejected = [(r, owners[r][i]) for r, i in rejected]
     layout.layout_quality = {
         name: _quality(layout, name, ranked, found, detections, shape, tolerance, rejected,

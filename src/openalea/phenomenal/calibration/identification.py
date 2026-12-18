@@ -88,3 +88,16 @@ def _identify(calibration, name, detections, shape, tolerance):
         if len(boards) > 0
     }
     return identify(detections, projections, shape, tolerance)
+
+
+def _chessboards_of_tracks(assigned, owners):
+    """{track: chessboard}: each track is the chessboard that most of its detections are
+
+    Args:
+        assigned: {(rotation, index): chessboard} of the detections identified (see identify)
+        owners: {rotation: [track, ...]}, the track of each detection
+    """
+    votes = {}
+    for (r, i), target in assigned.items():
+        votes.setdefault(owners[r][i], []).append(target)
+    return {k: max(set(v), key=v.count) for k, v in votes.items()}

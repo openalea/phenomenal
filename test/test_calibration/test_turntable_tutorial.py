@@ -1,5 +1,7 @@
-"""The computations of the tutorials on chessboards and on one camera
+"""The computations of the tutorials on chessboards and on the camera poses
 (doc/examples/Calibration_boardtracks.ipynb, Calibration_camera_poses.ipynb)"""
+
+import warnings
 
 import pytest
 
@@ -70,3 +72,21 @@ def test_estimate_camera_layout(tmp_path):
         top = phm_calib.estimate_camera_layout(tracked, "top")  # one image: its focal length only
     assert not top.is_placed("top") and top.layout_quality["top"]["status"] == "not placed"
     assert top._cameras["top"]._focal_length_x == tracked.focal_length("top")
+
+
+def test_complete_layout(tmp_path):
+    """The top camera, with a single image, is placed from the chessboards of the side camera, their names
+    telling which is which"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        layout = phm_calib.complete_layout(tutorial_board_tracks())
+    assert sorted(layout._targets) == ["north", "south"]
+    side, top = (layout.layout_quality[c] for c in ("side", "top"))
+    assert side["placed"] == "reference" and side["rejected"] == [[156, 0]]
+    assert top["placed"] == "resection" and top["resection"]["decided_by"] == "names"
+    assert top["status"] == "ok" and top["identified"] == 2 and top["error"] < 3
+    assert top["inclination"] < 2
+    assert min(top["rotation_to_south"], 360 - top["rotation_to_south"]) < 5  # bottom of its image to the side camera
+    layout.dump(tmp_path / "calibration_layout.json")
+    assert phm_calib.Calibration.load(tmp_path / "calibration_layout.json").layout_quality == layout.layout_quality
+

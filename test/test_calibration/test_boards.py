@@ -291,10 +291,10 @@ def detections(views, rng):
     return found
 
 
-@pytest.mark.parametrize("module_name", ["boards", "turntable"])
+@pytest.mark.parametrize("module_name", ["boards", "turntable", "layout"])
 def test_dependencies(tmp_path, module_name):
-    """boards (step 1), or turntable (step 2), and the modules they import can be copied in a
-    package without phenomenal: they use NumPy, SciPy and OpenCV only"""
+    """boards (step 1), or turntable and layout (step 2), and the modules they import can be copied
+    in a package without phenomenal: they use NumPy, SciPy and OpenCV only"""
     import ast
     import importlib
     import shutil
@@ -329,7 +329,7 @@ def test_dependencies(tmp_path, module_name):
         module = importlib.import_module(f"copied_{module_name}.{module_name}")
     finally:
         sys.path.remove(str(tmp_path))
-    assert module.board_points(SQUARE, SHAPE).shape == (SHAPE[0] * SHAPE[1], 3)
+    assert all(hasattr(module, name) for name in module.__all__)
 
 
 def test_dump_load_detections(tmp_path):

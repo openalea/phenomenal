@@ -37,6 +37,7 @@ Chessboards on a turntable
 
     boards
     identification
+    layout
     turntable
 
 Frame
@@ -67,6 +68,7 @@ from .transformations import *
 from .turntable import *
 from .boards import *
 from .identification import *
+from .layout import *
 
 # ==============================================================================
 __all__ = [s for s in dir() if not s.startswith("_")]
