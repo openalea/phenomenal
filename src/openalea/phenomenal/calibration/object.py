@@ -315,6 +315,8 @@ class Calibration(object):
             self.frames = frames
         else:
             self.frames = {}
+        # {camera: report} of how well the images tell the layout of a camera (see turntable.estimate_camera_layout)
+        self.layout_quality = {}
 
     @property
     def _nb_targets(self):
@@ -353,9 +355,13 @@ class Calibration(object):
             save_class['frame_convention'] = self.frame_convention
         save_class['cameras_parameters'] = {id_camera: camera.to_json() for id_camera, camera in self._cameras.items()}
         save_class['targets_parameters'] = {id_target: t.to_json() for id_target, t in self._targets.items()}
+        if self._targets_points:
+            save_class['target_points'] = {k: numpy.asarray(v).tolist() for k, v in self._targets_points.items()}
 
         if self.calibration_statistics is not None:
             save_class['calibration_statistics'] = self.calibration_statistics
+        if self.layout_quality:
+            save_class['layout_quality'] = self.layout_quality
 
         if len(self.frames) > 0:
             save_class['frames'] = {id_frame: frame.to_json() for id_frame, frame in self.frames.items()}
@@ -384,6 +390,9 @@ class Calibration(object):
         if 'frames' in save_class:
             c.frames = {id_frame: CalibrationFrame.from_json(pars)
                              for id_frame, pars in save_class['frames'].items()}
+        if 'target_points' in save_class:
+            c._targets_points = {k: numpy.array(v) for k, v in save_class['target_points'].items()}
+        c.layout_quality = save_class.get('layout_quality', {})
         return c
 
     @staticmethod
@@ -391,6 +400,18 @@ class Calibration(object):
         with open(filename, 'r') as input_file:
             save_class = json.load(input_file)
         return Calibration.from_dict(save_class)
+
+    def rename_targets(self, names):
+        """Rename targets
+
+        Args:
+            names: a {target: new name} dict. Targets not in it keep their name
+        """
+        new = {t: names.get(t, t) for t in self._targets}
+        if len(set(new.values())) < len(new):
+            raise ValueError(f"two targets would have the same name: {new}")
+        self._targets = {new[t]: frame for t, frame in self._targets.items()}
+        self._targets_points = {new.get(t, t): p for t, p in self._targets_points.items()}
 
     def set_frame_convention(self, convention):
         """Express the calibration in the native frame of another convention (see Calibration)
@@ -495,8 +516,8 @@ class Calibration(object):
         return self._cameras[id_camera].image_shape()
 
     def is_placed(self, id_camera):
-        """Is the position of a camera known? (not for a camera calibrated from a single image: see
-        turntable.calibrate_camera)"""
+        """Is the position of a camera known? (not for a camera with a single image: see
+        turntable.estimate_camera_layout)"""
         return self._cameras[id_camera].placed
 
     def world_frame(self, camera):

@@ -241,7 +241,7 @@ def show_camera_pose(calibration, board_tracks=None, rotation=0, ax=None):
     Parameters
     ----------
     calibration : openalea.phenomenal.calibration.Calibration
-        for example the result of `calibrate_camera`, or of the calibration of several cameras
+        for example the result of `estimate_camera_layout`, or of the calibration of several cameras
     board_tracks : openalea.phenomenal.calibration.BoardTracks, optional
         the tracks the calibration is made from: needed for a camera that is not placed. It also
         gives the colours of the chessboards (in the order they are declared, as

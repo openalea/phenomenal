@@ -55,16 +55,18 @@ def test_track_boards():
     assert saved.focal_length("top") == pytest.approx(3800, rel=0.02)  # one image, two chessboards
 
 
-def test_calibrate_camera(tmp_path):
+def test_estimate_camera_layout(tmp_path):
     tracked = tutorial_board_tracks()
-    solver = phm_calib.calibrate_camera(tracked, "side")
-    assert sorted(solver._targets) == ["north", "south"]  # north: the one left
-    assert solver._targets["south"]._pos_y < 0 < solver._targets["north"]._pos_y  # south: side of the camera
-    assert solver.calibration_statistics["mean_error"] < 0.3
-    assert solver.rejected == [("side", 156, 0)]  # (camera, rotation, track)
-    assert solver.imprecise == [("side", "south", 3), ("side", "south", 117)]  # above max_error, 1 pixel
-    solver.dump(tmp_path / "side.json")
-    assert phm_calib.CalibrationSolver.load(tmp_path / "side.json").rejected == solver.rejected
-    top = phm_calib.calibrate_camera(tracked, "top")  # one image: its focal length only
-    assert not top.is_placed("top") and top.rejected == []
+    layout = phm_calib.estimate_camera_layout(tracked, "side")
+    assert sorted(layout._targets) == ["north", "south"]  # north: the one left
+    assert layout._targets["south"]._pos_y < 0 < layout._targets["north"]._pos_y  # south: side of the camera
+    report = layout.layout_quality["side"]
+    assert report["status"] == "ok"
+    assert report["rejected"] == [[156, 0]]  # (rotation, track)
+    assert report["identified"] == 89 and report["error"] < 1
+    layout.dump(tmp_path / "side.json")
+    assert phm_calib.Calibration.load(tmp_path / "side.json").layout_quality == layout.layout_quality
+    with pytest.warns(UserWarning, match="only the focal length is known"):
+        top = phm_calib.estimate_camera_layout(tracked, "top")  # one image: its focal length only
+    assert not top.is_placed("top") and top.layout_quality["top"]["status"] == "not placed"
     assert top._cameras["top"]._focal_length_x == tracked.focal_length("top")

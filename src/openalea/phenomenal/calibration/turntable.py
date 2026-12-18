@@ -8,29 +8,30 @@
 #
 # ==============================================================================
 """
-Calibration of a single camera - tracked corners on a turntable system
-======================================================================
+Layout of a single camera - tracked corners on a turntable system
+==================================================================
 
 What the images of one fixed camera tell in 3D, when chessboards turn in front of it by known
 angles: the axis of rotation, where the camera and the chessboards are, which detection is which
 chessboard, and which detections do not fit (a wrong rotation, or a wrong detection). It starts
 from the tracks of the chessboards and an estimate of the focal length (step 1, module
-`boards`). The functions take plain inputs (arrays, dicts of rotations), except
-:func:`calibrate_camera` (or :func:`calibrate_cameras` for all of them), which uses them on a
-`BoardTracks` and names the chessboards after its tracks. A camera with a single image, or whose
-chessboards do not tell the axis, only gets its focal length: its calibration has the camera, not
-placed, and no chessboards.
+`boards`), and gives a layout (step 2): a `Calibration` with no fit, the start of the bundle
+adjustment, and a report on how well the images tell it. The functions take plain inputs (arrays,
+dicts of rotations), except :func:`estimate_camera_layout` (or :func:`estimate_camera_layouts`
+for all of them), which uses them on a `BoardTracks` and names the chessboards after its tracks.
+A camera with a single image, or whose chessboards do not tell the axis, only gets its focal
+length: its layout has the camera, not placed, and no chessboards.
 
 Nothing is assumed on the position of the camera and chessboards. The chessboards are all the
-same, and rigid. A camera above the turntable, even on its axis, is calibrated as one beside it.
+same, and rigid. A camera above the turntable, even on its axis, is handled as one beside it.
 
-The steps, which :func:`calibrate_turntable` does all at once, are:
+The steps, which :func:`turntable_layout` does all at once, are:
 
 1. :func:`estimate_poses` and :func:`estimate_turntable`: the poses of the chessboards on each
    image, and the axis around which they turn [1]_. :func:`rank_solutions` chooses between the
    scene and the scene with depth reversed.
-2. :func:`single_camera_solver` and `CalibrationSolver.calibrate`: least squares fit of the camera
-   and chessboards on the corners [2]_.
+2. :func:`single_camera_layout`: the `Calibration` of the camera and chessboards, before any fit
+   (the bundle adjustment [2]_ is the next step).
 3. :func:`identify`: each detection is the chessboard whose projection it is close to.
 
 References
@@ -47,24 +48,23 @@ import warnings
 import cv2
 import numpy
 
-from .calibration import CalibrationSolver
 from .frame import Frame
-from .object import CalibrationCamera, CalibrationFrame
+from .object import Calibration, CalibrationCamera, CalibrationFrame
 from .boards import _detections_and_tracks, _matrix, _some, _spacing, board_points, corner_orders, front_corners
 
 __all__ = [
-    "calibrate_camera",
-    "calibrate_cameras",
-    "calibrate_turntable",
+    "estimate_camera_layout",
+    "estimate_camera_layouts",
     "estimate_poses",
     "estimate_turntable",
     "identify",
     "rank_solutions",
-    "single_camera_solver",
+    "single_camera_layout",
+    "turntable_layout",
 ]
 
 # ------------------------------------------------------------------------------
-# steps, in the order calibrate_turntable uses them
+# steps, in the order turntable_layout uses them
 
 
 def estimate_poses(views, points, focal_length, image_size):
@@ -251,8 +251,12 @@ def rank_solutions(solutions, image_points, points, focal_length, image_size, cl
 
     The right solution explains the images by perspective, the other one by a scene with depth
     reversed, which is only right for a camera infinitely far: its projections are further from the
-    corners, even before any fit. For a camera beside the turntable, its chessboards also face the
-    axis, and are seen when they are on the far side of the axis.
+    corners. For a camera beside the turntable, its chessboards also face the axis, and are seen
+    when they are on the far side of the axis.
+
+    For a camera near the axis (frame convention 'image'), the two solutions are often close, but
+    the choice does not matter: a fit started from either of them gives the same calibration (on 10
+    top cameras of real calibrations). Only cameras beside the turntable get a warning.
 
     Args:
         solutions: the (camera, {target: target}, frame_convention) solutions of estimate_turntable
@@ -271,12 +275,12 @@ def rank_solutions(solutions, image_points, points, focal_length, image_size, cl
     ranked = []
     for solution in solutions:
         camera, boards, convention = solution
-        trial = single_camera_solver("camera", camera, focal_length, image_size, boards, points, clockwise,
-                                     convention, image_points)
-        errors = trial.image_errors()["camera"]
-        ranked.append((float(numpy.median([e for views in errors.values() for e in views.values()])), solution))
+        layout = single_camera_layout("camera", camera, focal_length, image_size, boards, points, clockwise,
+                                      convention)
+        errors = _distances(layout, "camera", {k: image_points.get(k, {}) for k in boards})
+        ranked.append((float(numpy.median(errors)), solution))
     ranked.sort(key=lambda r: r[0])
-    if len(ranked) > 1 and ratio * ranked[0][0] >= ranked[1][0]:
+    if len(ranked) > 1 and ratio * ranked[0][0] >= ranked[1][0] and ranked[0][1][2] == "position":
         warnings.warn(f"the solutions fit the images almost as well ({ranked[0][0]:.2f} and {ranked[1][0]:.2f} "
                       "pixels): the camera may be too far for its perspective to tell")
     if len(ranked) > 0 and ranked[0][1][2] == "position":
@@ -291,9 +295,9 @@ def rank_solutions(solutions, image_points, points, focal_length, image_size, cl
     return ranked
 
 
-def single_camera_solver(name, camera, focal_length, image_size, boards, points, clockwise=True,
-                         frame_convention="position", image_points=None):
-    """A CalibrationSolver of one camera, its own reference, from frames (see estimate_turntable)
+def single_camera_layout(name, camera, focal_length, image_size, boards, points, clockwise=True,
+                         frame_convention="position"):
+    """The Calibration of one camera, its own reference, from frames (see estimate_turntable)
 
     Args:
         name: name of the camera
@@ -304,10 +308,9 @@ def single_camera_solver(name, camera, focal_length, image_size, boards, points,
         points: corners of a chessboard in its frame (see board_points)
         clockwise: is the turntable rotating clockwise, seen from above?
         frame_convention: how the camera defines the world frame (see Calibration)
-        image_points: {target: {rotation: corners}}, the corners of each chessboard on the images
 
     Returns:
-        a CalibrationSolver
+        a Calibration
     """
     calibration_camera = CalibrationCamera()
     calibration_camera.set_frame(camera)
@@ -317,26 +320,22 @@ def single_camera_solver(name, camera, focal_length, image_size, boards, points,
     for k, board in boards.items():
         targets[k] = CalibrationFrame()
         targets[k].set_frame(board)
-    return CalibrationSolver(
+    return Calibration(
         cameras={name: calibration_camera},
         targets=targets,
         target_points={k: points for k in targets},
-        image_points={name: {k: (image_points or {}).get(k, {}) for k in targets}},
         reference_camera=name,
         clockwise_rotation=clockwise,
         frame_convention=frame_convention,
     )
 
 
-def _fit(calibration, name, image_points, views, max_iterations=50, max_obliquity=None, max_error=None):
-    """Fit the camera and the targets on at most `views` images of each target"""
-    calibration.set_values(
-        image_points={name: {k: _some(image_points.get(k, {}), views) for k in calibration._targets}}
-    )
-    return calibration.calibrate(
-        fit_angle_factor=False, fit_aspect_ratio=False, verbose=False,
-        max_iterations=max_iterations, max_obliquity=max_obliquity, max_error=max_error,
-    )
+def _distances(calibration, name, image_points):
+    """Mean distances (pixels) between the corners of each image and their projections, for all the images"""
+    return [
+        numpy.linalg.norm(calibration.get_target_projected(name, k, r) - numpy.reshape(uv, (-1, 2)), axis=1).mean()
+        for k, views in image_points.items() for r, uv in views.items()
+    ]
 
 
 def identify(detections, projections, shape, tolerance=0.25):
@@ -394,17 +393,71 @@ def _identify(calibration, name, detections, shape, tolerance):
 
 
 # ------------------------------------------------------------------------------
+# quality of a layout
+
+FRAGILE = 0.8
+"""Identification margin (worst detection / tolerance) above which a layout is said fragile"""
+
+MAX_REJECTED = 0.1
+"""Fraction of rejected detections above which a layout gets a warning"""
+
+
+def _inclination(camera):
+    """Angle (degrees) between the optical axis of a camera and the downward vertical"""
+    optical = camera.get_frame().axis(2)
+    return float(numpy.degrees(numpy.arccos(numpy.clip(-optical[2], -1, 1))))
+
+
+def _quality(layout, name, ranked, found, detections, shape, tolerance, rejected, messages):
+    """The quality report of the layout of one camera (see turntable_layout)"""
+    camera = layout._cameras[name]
+    margin = 0.0
+    for k, views in found.items():
+        for r, corners in views.items():
+            error = numpy.linalg.norm(corners - layout.get_target_projected(name, k, r), axis=1).mean()
+            margin = max(margin, error / _spacing(corners, shape) / tolerance)
+    n_detections = sum(len(boards) for boards in detections.values())
+    n_identified = sum(len(views) for views in found.values())
+    errors = _distances(layout, name, found)
+    report = {
+        "status": "ok",
+        "placed": "turntable",
+        "images": sum(1 for boards in detections.values() if boards),
+        "detections": n_detections,
+        "identified": n_identified,
+        "rejected": [list(x) for x in rejected],
+        "error": float(numpy.median(errors)) if errors else None,
+        "ambiguity": ranked[0][0] / ranked[1][0] if len(ranked) > 1 and ranked[1][0] > 0 else None,
+        "margin": float(margin),
+        "inclination": _inclination(camera),
+        "frame_convention": layout.frame_convention,
+        "distance": float(numpy.hypot(camera._pos_x, camera._pos_y)),
+        "focal_length": float(camera._focal_length_x),
+        "warnings": list(messages),
+    }
+    if margin > FRAGILE:
+        report["warnings"].append(f"fragile identification: a detection is at {margin:.0%} of the tolerance from "
+                                  "its projection")
+    if n_detections and len(rejected) > MAX_REJECTED * n_detections:
+        report["warnings"].append(f"{len(rejected)} of {n_detections} detections fit no chessboard (wrong rotation, "
+                                  "or wrong detection)")
+    if report["warnings"]:
+        report["status"] = "warning"
+    return report
+
+
+# ------------------------------------------------------------------------------
 # macros
 
 
-def calibrate_turntable(tracks, focal_length, image_size, square_size, shape, clockwise=True,
-                        name="camera", min_views=3, tolerance=0.25, max_error=1, max_obliquity=None,
-                        seed=0):
-    """Calibrate one camera from images of chessboards turning in front of it
+def turntable_layout(tracks, focal_length, image_size, square_size, shape, clockwise=True, name="camera",
+                     min_views=3, tolerance=0.25, seed=0):
+    """Where one camera and the chessboards turning in front of it are, with no fit
 
     The camera defines the world frame (see Calibration): the axis of rotation is z and, for a camera
     beside the turntable, the camera is at (0, -distance, 0). For a camera within NEAR_AXIS degrees of the
-    axis, the frame is defined by its images (frame_convention 'image').
+    axis, the frame is defined by its images (frame_convention 'image'). The focal length is the one
+    given: the layout is a start for the bundle adjustment, which fits everything on the corners.
 
     Args:
         tracks: [{rotation: corners}, ...]: the detections of the chessboards, linked from one
@@ -420,48 +473,39 @@ def calibrate_turntable(tracks, focal_length, image_size, square_size, shape, cl
         tolerance: maximal mean distance between a detection and the projection of its
             chessboard, relative to the distance between two corners on the image. Further
             detections are rejected: wrong rotation, or wrong detection
-        max_error: maximal mean distance (pixels) between the corners of a chessboard identified on
-            an image and their projections, for the image to be used in the final fit (see
-            CalibrationSolver.calibrate). Images further away are listed in `imprecise`. None to use
-            all the images identified
-        max_obliquity: if given, maximal angle (degrees) between a chessboard and the direction of the
-            camera for its image to be used in the final fit. Experimental, see the warning in
-            CalibrationSolver.calibrate
         seed: seed of the random trials of estimate_turntable
 
     Returns:
-        a CalibrationSolver of the camera, with the chessboards numbered from 0 and the corners
-        identified on all the images (its image points, in the order of board_points), the
-        list of the (rotation, track) of the detections rejected, track being the index of their
-        track in tracks, and the {track: chessboard} of the tracks identified (by most of their
-        detections)
+        layout: a Calibration of the camera, with the chessboards numbered from 0. Its
+            `layout_quality[name]` is the report on how well the images tell it (see
+            estimate_camera_layout)
+        found: the {chessboard: {rotation: corners}} of the detections identified, the corners in
+            the order of board_points
+        rejected: the list of the (rotation, track) of the detections that fit no chessboard, track
+            being the index of their track in tracks
+        boards: the {track: chessboard} of the tracks identified (by most of their detections)
     """
     points = board_points(square_size, shape)
     detections, owners = _detections_and_tracks(tracks)
     tracks = {k: t for k, t in enumerate(tracks) if len(t) >= min_views}
     if len(tracks) == 0:
         raise ValueError(f"no chessboard seen on {min_views} successive images")
-    focal = focal_length
 
     some = {k: _some(t, 30) for k, t in tracks.items()}
-    poses = {k: estimate_poses(views, points, focal, image_size) for k, views in some.items()}
-    ranked = rank_solutions(estimate_turntable(poses, clockwise, seed=seed), some, points, focal, image_size,
-                            clockwise)
+    poses = {k: estimate_poses(views, points, focal_length, image_size) for k, views in some.items()}
+    with warnings.catch_warnings(record=True) as caught:  # they go to the quality report
+        warnings.simplefilter("always")
+        ranked = rank_solutions(estimate_turntable(poses, clockwise, seed=seed), some, points, focal_length,
+                                image_size, clockwise)
     if len(ranked) == 0:
         raise ValueError("the chessboards found do not turn around an axis")
-    if len(ranked) > 1 and 3 * ranked[0][0] < ranked[1][0]:  # clear choice: no need to fit the other one
-        ranked = ranked[:1]
-    best, best_error = None, numpy.inf
-    for _, (camera, boards, convention) in ranked:
-        trial = single_camera_solver(name, camera, focal, image_size, boards, points, clockwise, convention)
-        error = _fit(trial, name, tracks, views=15)
-        if error < best_error:
-            best, best_error = trial, error
+    camera, boards, convention = ranked[0][1]
+    layout = single_camera_layout(name, camera, focal_length, image_size, boards, points, clockwise, convention)
 
     # tracks at the same place are the same chessboard
     placed = {}
-    for k in best._targets:
-        corners = best.get_target_points(k)
+    for k in layout._targets:
+        corners = layout.get_target_points(k)
         distances = [
             numpy.linalg.norm(other[order] - corners, axis=1).mean()
             for other in placed.values()
@@ -469,46 +513,59 @@ def calibrate_turntable(tracks, focal_length, image_size, square_size, shape, cl
         ]
         if min(distances, default=numpy.inf) > square_size:
             placed[k] = corners
-    best._targets = {i: best._targets[k] for i, k in enumerate(placed)}
-    best._targets_points = {i: points for i in best._targets}
+    layout._targets = {i: layout._targets[k] for i, k in enumerate(placed)}
+    layout._targets_points = {i: points for i in layout._targets}
 
-    for _ in range(2):
-        found, _, _ = _identify(best, name, detections, shape, tolerance)
-        found = {k: views for k, views in found.items() if len(views) >= min_views}
-        if len(found) == 0:
-            raise ValueError("the chessboards found do not turn around an axis")
-        best._targets = {k: best._targets[k] for k in sorted(found)}
-        best._targets_points = {k: points for k in found}
-        _fit(best, name, found, views=40)
-    found, rejected, assigned = _identify(best, name, detections, shape, tolerance)
-    _fit(best, name, found, views=len(detections), max_iterations=None, max_obliquity=max_obliquity,
-         max_error=max_error)
+    found, rejected, assigned = _identify(layout, name, detections, shape, tolerance)
+    found = {k: views for k, views in found.items() if len(views) >= min_views}
+    if len(found) == 0:
+        raise ValueError("the chessboards found do not turn around an axis")
+    layout._targets = {k: layout._targets[k] for k in sorted(found)}
+    layout._targets_points = {k: points for k in layout._targets}
+    # detections of a chessboard seen too few times are rejected too
+    rejected = sorted(rejected + [key for key, target in assigned.items() if target not in found])
+    assigned = {key: target for key, target in assigned.items() if target in found}
     # each track is the chessboard that most of its detections are
     votes = {}
     for (r, i), target in assigned.items():
         votes.setdefault(owners[r][i], []).append(target)
     boards = {k: max(set(v), key=v.count) for k, v in votes.items()}
-    return best, [(r, owners[r][i]) for r, i in rejected], boards
+    rejected = [(r, owners[r][i]) for r, i in rejected]
+    layout.layout_quality = {
+        name: _quality(layout, name, ranked, found, detections, shape, tolerance, rejected,
+                       [str(w.message) for w in caught])
+    }
+    return layout, found, rejected, boards
 
 
 # on a BoardTracks
 
 
-def _focal_only(board_tracks, camera):
-    """The calibration of a camera that is not placed: its image size and its focal length only"""
+def _not_placed(board_tracks, camera, reason):
+    """The layout of a camera that is not placed: its image size and its focal length only"""
     unplaced = CalibrationCamera()
     unplaced._width_image, unplaced._height_image = board_tracks.image_size(camera)
     unplaced._focal_length_x, unplaced._aspect_ratio = board_tracks.focal_length(camera), 1
-    return CalibrationSolver(cameras={camera: unplaced}, reference_camera=camera)
+    layout = Calibration(cameras={camera: unplaced}, reference_camera=camera)
+    detections = _detections_and_tracks(board_tracks.tracks(camera))[0]
+    layout.layout_quality = {camera: {
+        "status": "not placed",
+        "placed": None,
+        "images": len(detections),
+        "detections": sum(len(boards) for boards in detections.values()),
+        "focal_length": float(board_tracks.focal_length(camera)),
+        "warnings": [f"{reason}: only the focal length is known. The camera can be placed with the other cameras, "
+                     "or given by hand"],
+    }}
+    return layout
 
 
-def calibrate_camera(board_tracks, camera, clockwise=True, min_views=3, tolerance=0.25, max_error=1,
-                     max_obliquity=None, seed=0):
-    """Calibrate one camera from the tracks of the chessboards turning in front of it
+def estimate_camera_layout(board_tracks, camera, clockwise=True, min_views=3, tolerance=0.25, seed=0):
+    """Where one camera and the chessboards turning in front of it are, from its own images, with no fit
 
-    See `calibrate_turntable` for the steps and the parameters. The chessboards found
-    get the names of the boards declared, from the names of their tracks: a chessboard none of
-    whose tracks is named gets the name left, if there is only one. Others keep a number.
+    See `turntable_layout` for the steps and the parameters. The chessboards found get the names of
+    the boards declared, from the names of their tracks: a chessboard none of whose tracks is named
+    gets the name left, if there is only one. Others keep a number.
 
     Parameters
     ----------
@@ -518,28 +575,62 @@ def calibrate_camera(board_tracks, camera, clockwise=True, min_views=3, toleranc
 
     Returns
     -------
-    calibration
-        a calibration of the camera alone, that defines the world frame (see `Calibration`) and
-        can be fitted again (it is a `CalibrationSolver` for now). Its `rejected` lists the
-        (camera, rotation, track) of the detections that fit no chessboard. If the images do not
-        tell the axis of rotation (a single image, for example), the camera is not placed
-        (`calibration.is_placed(camera)` is False): it has the focal length of board_tracks
-        only, there are no chessboards, and nothing is rejected.
+    Calibration
+        the layout of the camera alone, its own reference (see `Calibration`): the start of the
+        bundle adjustment. If the images do not tell the axis of rotation (a single image, for
+        example), the camera is not placed (`layout.is_placed(camera)` is False): it has the focal
+        length of board_tracks only, and no chessboards.
+
+        `layout.layout_quality[camera]` reports how well the images tell the layout, as a dict:
+
+        - status: 'ok', 'warning' (see warnings) or 'not placed'
+        - placed: 'turntable' (from the rotation of the chessboards), or None
+        - images, detections: number of images with chessboards, and of chessboards found
+        - identified: number of detections identified as a chessboard
+        - rejected: the [rotation, track] of the detections that fit no chessboard (a wrong rotation,
+          or a wrong detection)
+        - error: median distance (pixels) between the corners identified and their projections
+        - ambiguity: error of the solution kept / error of the depth-reversed one (see rank_solutions):
+          close to 1 for a camera too far for its perspective to tell. Harmless for a camera near
+          the axis
+        - margin: distance of the worst detection identified to its projection, relative to the
+          tolerance: close to 1, the identification is fragile
+        - inclination: angle (degrees) between the optical axis and the downward vertical (0 above
+          the turntable, looking down; 90 for a horizontal camera)
+        - frame_convention: see Calibration
+        - distance: distance (mm) from the camera to the axis of rotation
+        - focal_length: the focal length of board_tracks (pixels), not fitted
+        - warnings: what to look at: an ambiguous solution, chessboards facing the axis, a fragile
+          identification, many detections rejected, more chessboards than declared, chessboards not
+          named, or why the camera is not placed. They are also given as Python warnings.
     """
     shape, square_size = board_tracks.model()
     tracks = board_tracks.tracks(camera)
     if all(len(t) < min_views for t in tracks):  # a single image, for example
-        return _focal_only(board_tracks, camera)
-    try:
-        solver, rejected, chessboards = calibrate_turntable(
-            tracks, board_tracks.focal_length(camera), board_tracks.image_size(camera), square_size, shape,
-            clockwise, name=camera, min_views=min_views, tolerance=tolerance, max_error=max_error,
-            max_obliquity=max_obliquity, seed=seed,
-        )
-    except ValueError as error:
-        warnings.warn(f"camera {camera}: {error}: only its focal length is known", stacklevel=2)
-        return _focal_only(board_tracks, camera)
+        layout = _not_placed(board_tracks, camera, f"no chessboard seen on {min_views} successive images")
+    else:
+        try:
+            layout, _, _, chessboards = turntable_layout(
+                tracks, board_tracks.focal_length(camera), board_tracks.image_size(camera), square_size, shape,
+                clockwise, name=camera, min_views=min_views, tolerance=tolerance, seed=seed,
+            )
+        except ValueError as error:
+            layout = _not_placed(board_tracks, camera, str(error))
+        else:
+            _name_chessboards(layout, board_tracks, camera, chessboards)
+    report = layout.layout_quality[camera]
+    for message in report["warnings"]:
+        warnings.warn(f"camera {camera}: {message}", stacklevel=2)
+    return layout
 
+
+def _name_chessboards(layout, board_tracks, camera, chessboards):
+    """Name the chessboards of a layout after the names of their tracks (see estimate_camera_layout)"""
+    report = layout.layout_quality[camera]
+    if len(layout._targets) > len(board_tracks.boards):
+        report["warnings"].append(f"{len(layout._targets)} chessboards found, {len(board_tracks.boards)} declared: "
+                                  "one of them may be split (wrong rotations?)")
+        report["status"] = "warning"
     names = {}
     for k, name in enumerate(board_tracks.names(camera)):
         if name is None or k not in chessboards:
@@ -551,29 +642,28 @@ def calibrate_camera(board_tracks, camera, clockwise=True, min_views=3, toleranc
     for name in set(names.values()):
         if list(names.values()).count(name) > 1:
             raise ValueError(f"camera {camera}: two chessboards have tracks named {name}")
-    unnamed = [t for t in solver._targets if t not in names]
+    unnamed = [t for t in layout._targets if t not in names]
     left = [b for b in board_tracks.boards if b not in names.values()]
     if len(unnamed) == 1 and len(left) == 1:
         names[unnamed[0]] = left[0]
     elif unnamed and left:
-        warnings.warn(f"camera {camera}: chessboards {unnamed} are not named (no hint tells which of "
-                      f"{', '.join(left)} they are)", stacklevel=2)
-    solver.rename_targets(names)
-    solver.rejected = [(camera, r, k) for r, k in rejected]
-    return solver
+        report["warnings"].append(f"chessboards {unnamed} are not named (no hint tells which of {', '.join(left)} "
+                                  "they are)")
+        report["status"] = "warning"
+    layout.rename_targets(names)
 
 
-def calibrate_cameras(board_tracks, **kwargs):
-    """calibrate_camera for all the cameras
+def estimate_camera_layouts(board_tracks, **kwargs):
+    """estimate_camera_layout for all the cameras, each from its own images
 
     Parameters
     ----------
     board_tracks : BoardTracks
-    kwargs : parameters of calibrate_camera
+    kwargs : parameters of estimate_camera_layout
 
     Returns
     -------
     dict
-        {camera: calibration} (see calibrate_camera)
+        {camera: layout} (see estimate_camera_layout)
     """
-    return {camera: calibrate_camera(board_tracks, camera, **kwargs) for camera in board_tracks.cameras}
+    return {camera: estimate_camera_layout(board_tracks, camera, **kwargs) for camera in board_tracks.cameras}
