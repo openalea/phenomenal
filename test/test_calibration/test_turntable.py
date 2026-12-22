@@ -131,7 +131,7 @@ def test_turntable_layout(id_camera, clockwise):
     truth = calibration._cameras[id_camera]
     inclination = numpy.degrees(numpy.arccos(-truth.get_frame().axis(2)[2]))
     assert report["inclination"] == pytest.approx(inclination, abs=0.5)
-    assert report["distance"] == pytest.approx(numpy.hypot(truth._pos_x, truth._pos_y), rel=0.05, abs=20)
+    assert report["distance_to_axis"] == pytest.approx(numpy.hypot(truth._pos_x, truth._pos_y), rel=0.05, abs=20)
 
 
 def board_tracks(tracks, size, focal, names=None):

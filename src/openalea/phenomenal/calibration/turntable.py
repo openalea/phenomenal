@@ -415,7 +415,7 @@ def _quality(layout, name, ranked, found, detections, shape, tolerance, rejected
         "margin": float(margin),
         "inclination": _inclination(camera),
         "frame_convention": layout.frame_convention,
-        "distance": float(numpy.hypot(camera._pos_x, camera._pos_y)),
+        "distance_to_axis": float(numpy.hypot(camera._pos_x, camera._pos_y)),
         "focal_length": float(camera._focal_length_x),
         "warnings": list(messages),
     }
@@ -567,7 +567,7 @@ def turntable_layout(board_tracks, camera, clockwise=True, min_views=3, toleranc
             - inclination: angle (degrees) between the optical axis and the downward vertical (0
               above the turntable, looking down; 90 for a horizontal camera)
             - frame_convention: see Calibration
-            - distance: distance (mm) from the camera to the axis of rotation
+            - distance_to_axis: distance (mm) from the camera to the axis of rotation
             - focal_length: the focal length of board_tracks (pixels), not fitted
             - warnings: what to look at: an ambiguous solution, chessboards facing the axis, a
               fragile identification, many detections rejected, more chessboards than declared

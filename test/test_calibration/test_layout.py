@@ -90,7 +90,7 @@ def test_estimate_camera_layout(clockwise):
     assert top["match"]["ambiguity"] < 0.3
     assert top["error"] < 3
     assert side["inclination"] == pytest.approx(92, abs=1)
-    assert side["distance"] == pytest.approx(5500, rel=0.05)
+    assert side["distance_to_axis"] == pytest.approx(5500, rel=0.05)
     assert top["inclination"] == pytest.approx(2, abs=1)
     for name in ("side", "top"):
         truth = calibration._cameras[name].get_frame().origin()

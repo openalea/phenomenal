@@ -473,7 +473,7 @@ def _report(layout, camera, alone, detections, owners, shape, tolerance, placed,
         rejected=[[r, owners[r][i]] for r, i in rejected],
         error=float(numpy.median(errors)) if errors else None,
         margin=float(margin),
-        distance=float(numpy.hypot(calibration_camera._pos_x, calibration_camera._pos_y)),
+        distance_to_axis=float(numpy.hypot(calibration_camera._pos_x, calibration_camera._pos_y)),
         **camera_angles(layout, camera),
         **end,
     )
@@ -557,7 +557,7 @@ def estimate_camera_layout(board_tracks, reference_camera=None, given=None, cloc
           before the bundle adjustment
         - margin: distance of the worst detection identified to its projection, relative to the
           tolerance: close to 1, the identification is fragile
-        - distance: distance (mm) from the camera to the axis of rotation
+        - distance_to_axis: distance (mm) from the camera to the axis of rotation
         - rotation_to_south, inclination: the angles of the camera (see camera_angles)
         - focal_length: the focal length of board_tracks (pixels), not fitted
         - match: for a camera placed by match, the distance (mm) between its chessboards and the others
@@ -593,7 +593,7 @@ def estimate_camera_layout(board_tracks, reference_camera=None, given=None, cloc
         return _none_placed(layouts, cameras, alone, reference_camera or cameras[0], clockwise)
     if reference_camera is None:
         beside = [c for c in placed if layouts[c].frame_convention == "position"] or placed
-        reference_camera = max(beside, key=lambda c: alone[c]["distance"])
+        reference_camera = max(beside, key=lambda c: alone[c]["distance_to_axis"])
     expected = {c: _expected((given or {}).get(c)) for c in cameras}
     detections = {c: board_tracks.detections(c) for c in cameras}
     owners = {c: board_tracks.owners(c) for c in cameras}
