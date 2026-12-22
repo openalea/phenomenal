@@ -47,6 +47,7 @@ import warnings
 
 import cv2
 import numpy
+import scipy.optimize
 
 from .frame import Frame
 from .object import Calibration, CalibrationCamera, CalibrationFrame
@@ -115,6 +116,46 @@ def _alphas(rotations, clockwise):
     return numpy.radians(numpy.asarray(rotations, dtype=float)) * (-1 if clockwise else 1)
 
 
+def _rotation_mean(rotations):
+    """Rotation closest to the mean of rotation matrices (last two dimensions)"""
+    u, _, vt = numpy.linalg.svd(rotations.mean(axis=0))
+    if numpy.linalg.det(u @ vt) < 0:
+        u[:, -1] *= -1
+    return u @ vt
+
+
+def _refine_axis(axis, fits, data):
+    """The axis that best explains the poses explained by axis (least squares)
+
+    For a right axis, the orientations of a target before the rotations of the turntable are all
+    the same: the residuals are their differences to their mean, for all the targets.
+    """
+    first = numpy.cross(axis, (1.0, 0, 0) if abs(axis[0]) < 0.9 else (0, 1.0, 0))
+    first /= numpy.linalg.norm(first)
+    second = numpy.cross(axis, first)
+    views = [
+        (alphas[explained], rotations[numpy.flatnonzero(explained), solution[explained]])
+        for (alphas, rotations, _), (_, explained, solution) in zip(data, fits)
+        if explained.sum() >= 2
+    ]
+    if len(views) == 0:
+        return axis
+
+    def tilted(x):
+        vector = axis + x[0] * first + x[1] * second
+        return vector / numpy.linalg.norm(vector)
+
+    def residuals(x):
+        direction = tilted(x)
+        errors = []
+        for alphas, rotations in views:
+            back = numpy.array([_rotation(-a * direction) for a in alphas]) @ rotations
+            errors.append((back - _rotation_mean(back)).ravel())
+        return numpy.concatenate(errors)
+
+    return tilted(scipy.optimize.least_squares(residuals, numpy.zeros(2)).x)
+
+
 def estimate_turntable(poses, clockwise=True, tolerance=0.15, trials=100, seed=0):
     """Find the axis of rotation of a turntable from the poses of targets in the frame of a fixed camera
 
@@ -122,7 +163,8 @@ def estimate_turntable(poses, clockwise=True, tolerance=0.15, trials=100, seed=0
     object [2]_. In [2]_, the axis and the angles are found from points tracked on the images of
     any object. Here the angles and the shape of the targets are known: two poses of a target
     are enough to get the axis. The axis is chosen among random pairs of poses, as the one that
-    explains most of the others [5]_. This discards images whose rotation is wrong and, if
+    explains most of the others [5]_, then fitted on all the poses it explains (least squares on
+    the orientations of the targets before the rotations). This discards images whose rotation is wrong and, if
     several solutions are given for a pose, the wrong ones. Targets can be anywhere on the
     turntable.
 
@@ -193,6 +235,12 @@ def estimate_turntable(poses, clockwise=True, tolerance=0.15, trials=100, seed=0
             best_score, best_axis = score, axis
     if best_axis is None:
         return []
+    for _ in range(2):  # fitted on the poses explained, which may then be a few more
+        axis = _refine_axis(best_axis, explain(best_axis)[1], data)
+        score, _ = explain(axis)
+        if score < best_score:
+            break
+        best_score, best_axis = score, axis
 
     sight = numpy.concatenate([t[:, 0] for _, _, t in data]).mean(axis=0)
     sight /= numpy.linalg.norm(sight)
@@ -385,6 +433,10 @@ def _quality(layout, name, ranked, found, detections, shape, tolerance, rejected
 # ------------------------------------------------------------------------------
 # macros
 
+MAX_IMAGES = 60
+"""Maximal number of images of a track used to find the axis of rotation (evenly distributed): more
+are slower and do not change it"""
+
 
 def _name_chessboards(layout, board_tracks, camera, chessboards):
     """Name the chessboards of the layout of a camera after the names of their tracks
@@ -432,7 +484,7 @@ def _turntable_layout(tracks, focal_length, image_size, square_size, shape, cloc
     if len(tracks) == 0:
         raise ValueError(f"no chessboard seen on {min_views} successive images")
 
-    some = {k: _some(t, 30) for k, t in tracks.items()}
+    some = {k: _some(t, MAX_IMAGES) for k, t in tracks.items()}
     poses = {k: estimate_poses(views, points, focal_length, image_size) for k, views in some.items()}
     with warnings.catch_warnings(record=True) as caught:  # they go to the quality report
         warnings.simplefilter("always")

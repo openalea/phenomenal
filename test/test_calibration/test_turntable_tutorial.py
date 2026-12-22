@@ -76,3 +76,13 @@ def test_estimate_camera_layout(tmp_path):
     layout.dump(tmp_path / "calibration_layout.json")
     assert phm_calib.Calibration.load(tmp_path / "calibration_layout.json").layout_quality == layout.layout_quality
 
+
+
+def test_turntable_layout_seeds():
+    """The axis is fitted on all the poses it explains: the random trials hardly change the layout"""
+    tracked = tutorial_board_tracks()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        errors = [phm_calib.turntable_layout(tracked, "side", seed=seed).layout_quality["side"]["error"]
+                  for seed in range(5)]
+    assert max(errors) < 0.7 and max(errors) - min(errors) < 0.05
