@@ -30,6 +30,16 @@ Calibration
    calibration_manual
    calibration_opencv
 
+Chessboards on a turntable
+==========================
+.. autosummary::
+   :toctree: generated/
+
+    boards
+    identification
+    layout
+    turntable
+
 Frame
 =====
 .. autosummary::
@@ -55,6 +65,10 @@ from .calibration_opencv import *
 from .chessboard import *
 from .frame import *
 from .transformations import *
+from .turntable import *
+from .boards import *
+from .identification import *
+from .layout import *
 
 # ==============================================================================
 __all__ = [s for s in dir() if not s.startswith("_")]

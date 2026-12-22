@@ -158,12 +158,16 @@ def chessboards(data_dir):
     return chessboards
 
 
-def image_points(data_dir):
-    """
-    According to name_dir return a dict[id_camera] of camera
-    calibration object
+def image_points(data_dir, all_rotations=False):
+    """Corners of the two chessboards of the calibration data, identified
 
-    :return: dict[id_camera] of camera calibration object
+    Args:
+        data_dir: directory of the data (plant_1)
+        all_rotations: keep the images of all rotations. By default, only those of 42 degrees
+            and of every 30 degrees are kept for the side camera
+
+    Returns:
+        a {target_id: Chessboard} dict
     """
     data_directory = os.path.join(
         data_dir, "chessboard/points/"
@@ -176,7 +180,7 @@ def image_points(data_dir):
             os.path.join(str(data_directory), f"image_points_{id_chessboard}.json")
         )
         for rotation in list(chessboard.image_points["side"]):
-            if rotation not in keep:
+            if rotation not in keep and not all_rotations:
                 chessboard.image_points["side"].pop(rotation)
         chessboards[id_chessboard] = chessboard
 

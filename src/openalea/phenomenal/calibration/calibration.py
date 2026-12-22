@@ -754,6 +754,24 @@ class CalibrationSolver(Calibration):
 
         self._count_points()
 
+    def rename_targets(self, names):
+        """Rename targets, everywhere they appear (image points, images not used, statistics)
+
+        Args:
+            names: a {target: new name} dict. Targets not in it keep their name
+        """
+        new = {t: names.get(t, t) for t in self._targets}
+        super().rename_targets(names)
+        self.oblique = [(c, new.get(t, t), r) for c, t, r in self.oblique]
+        self.imprecise = [(c, new.get(t, t), r) for c, t, r in self.imprecise]
+        self.set_values(
+            image_points={
+                c: {new.get(t, t): views for t, views in points.items()} for c, points in self._image_points.items()
+            },
+        )
+        if self.calibration_statistics is not None:
+            self.calibration_statistics = self._calibration_statistics()
+
     def _used_points(self, camera, target):
         """{rotation: image points} of a target on the images of a camera, without the oblique or imprecise ones"""
         excluded = {r for c, t, r in self.oblique + self.imprecise if c == camera and t == target}
@@ -842,6 +860,7 @@ class CalibrationSolver(Calibration):
         # the keys of the targets are strings in JSON
         c.oblique = [(camera, str(target), r) for camera, target, r in save_class.get('oblique', [])]
         c.imprecise = [(camera, str(target), r) for camera, target, r in save_class.get('imprecise', [])]
+        c.layout_quality = save_class.get('layout_quality', {})
         c._count_points()
         return c
 
@@ -849,11 +868,10 @@ class CalibrationSolver(Calibration):
         """The calibration, with the points it is fitted on (see CalibrationSolver.load)
 
         Returns:
-            the dict of Calibration.to_dict, with the target points, the image points and the images not used
-            (oblique and imprecise)
+            the dict of Calibration.to_dict (with the target points), with the image points and the images not
+            used (oblique and imprecise)
         """
         save_class = super().to_dict()
-        save_class['target_points'] = {k: numpy.asarray(v).tolist() for k, v in self._targets_points.items()}
         save_class['image_points'] = {
             camera: {target: {str(r): numpy.asarray(uv).tolist() for r, uv in views.items()}
                      for target, views in targets.items()}
