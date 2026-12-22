@@ -7,12 +7,14 @@ import pytest
 from test_boards import check, detections, focal_of
 from turntable_system import POINTS, SHAPE, SIZES, SQUARE, image_points, setup
 
+from openalea.phenomenal.calibration import Board, BoardTracks
 from openalea.phenomenal.calibration.boards import corner_orders, track
 from openalea.phenomenal.calibration.calibration import CalibrationSolver
 from openalea.phenomenal.calibration.object import Calibration
 from openalea.phenomenal.calibration.turntable import (
     estimate_poses,
     estimate_turntable,
+    _turntable_layout,
     rank_solutions,
     turntable_layout,
 )
@@ -78,7 +80,7 @@ def test_turntable_layout(id_camera, clockwise):
     tracks = track(found, SHAPE)
     assert sum(len(t) for t in tracks) == sum(len(b) for b in found.values())  # every detection
     focal = focal_of(tracks, SIZES[id_camera])
-    layout, identified, rejected, boards = turntable_layout(
+    layout, identified, rejected, boards = _turntable_layout(
         tracks, focal, SIZES[id_camera], SQUARE, SHAPE, clockwise, name="cam"
     )
 
@@ -132,6 +134,49 @@ def test_turntable_layout(id_camera, clockwise):
     assert report["distance"] == pytest.approx(numpy.hypot(truth._pos_x, truth._pos_y), rel=0.05, abs=20)
 
 
+def board_tracks(tracks, size, focal, names=None):
+    """BoardTracks of the chessboards blue and red, seen by the camera cam"""
+    tracked = BoardTracks([Board(name, SHAPE, SQUARE) for name in ("blue", "red")])
+    tracked.add_camera("cam", size, focal, tracks, names)
+    return tracked
+
+
+@pytest.mark.parametrize("id_camera", ["side", "top"])
+def test_turntable_layout_of_board_tracks(id_camera):
+    """The macro: the same layout, from a BoardTracks, its chessboards named after their tracks"""
+    calibration = setup()
+    found = detections(image_points(calibration, step=6)[id_camera], numpy.random.default_rng(1))
+    tracks = track(found, SHAPE)
+    focal = focal_of(tracks, SIZES[id_camera])
+    plain, _, rejected, boards = _turntable_layout(tracks, focal, SIZES[id_camera], SQUARE, SHAPE, name="cam")
+
+    # no track named: the chessboards keep their numbers
+    layout = turntable_layout(board_tracks(tracks, SIZES[id_camera], focal), "cam")
+    assert list(layout._targets) == list(plain._targets)
+    assert layout.layout_quality == plain.layout_quality
+    assert layout._cameras["cam"]._focal_length_x == focal
+    for k in layout._targets:
+        numpy.testing.assert_allclose(layout.get_target_points(k), plain.get_target_points(k))
+
+    # one track named: its chessboard gets the name, the other one the name left
+    k, target = next(iter(boards.items()))
+    names = [["blue", "red"]] * len(tracks)
+    names[k] = ["blue"]
+    layout = turntable_layout(board_tracks(tracks, SIZES[id_camera], focal, names), "cam")
+    other = next(t for t in plain._targets if t != target)
+    assert set(layout._targets) == {"blue", "red"}
+    numpy.testing.assert_allclose(layout.get_target_points("blue"), plain.get_target_points(target))
+    numpy.testing.assert_allclose(layout.get_target_points("red"), plain.get_target_points(other))
+
+    # tracks of one chessboard named differently
+    for j, b in boards.items():
+        if j != k and b == target:
+            names[j] = ["red"]
+            with pytest.raises(ValueError, match="tracks named"):
+                turntable_layout(board_tracks(tracks, SIZES[id_camera], focal, names), "cam")
+            break
+
+
 def test_errors():
     with pytest.raises(ValueError, match="successive"):
-        turntable_layout([{0: POINTS[:, :2]}], 4000, SIZES["side"], SQUARE, SHAPE)
+        turntable_layout(board_tracks([{0: POINTS[:, :2]}], SIZES["side"], 4000), "cam")

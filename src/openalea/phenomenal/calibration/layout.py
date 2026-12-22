@@ -382,53 +382,16 @@ def _not_placed(board_tracks, camera, reason):
     return layout
 
 
-def _name_chessboards(layout, board_tracks, camera, chessboards):
-    """Name the chessboards of the layout of a camera after the names of their tracks
-
-    A chessboard none of whose tracks is named gets the name left, if there is only one. Others keep
-    a number.
-    """
-    report = layout.layout_quality[camera]
-    if len(layout._targets) > len(board_tracks.boards):
-        report["warnings"].append(f"{len(layout._targets)} chessboards found, {len(board_tracks.boards)} declared: "
-                                  "one of them may be split (wrong rotations?)")
-        report["status"] = "warning"
-    names = {}
-    for k, name in enumerate(board_tracks.names(camera)):
-        if name is None or k not in chessboards:
-            continue
-        target = chessboards[k]
-        if names.get(target, name) != name:
-            raise ValueError(f"camera {camera}: one chessboard has tracks named {names[target]} and {name}")
-        names[target] = name
-    for name in set(names.values()):
-        if list(names.values()).count(name) > 1:
-            raise ValueError(f"camera {camera}: two chessboards have tracks named {name}")
-    unnamed = [t for t in layout._targets if t not in names]
-    left = [b for b in board_tracks.boards if b not in names.values()]
-    if len(unnamed) == 1 and len(left) == 1:
-        names[unnamed[0]] = left[0]
-    layout.rename_targets(names)
-
-
 def _single_layout(board_tracks, camera, clockwise=True, min_views=3, tolerance=0.25, seed=0):
-    """The layout of one camera from its own images (see turntable.turntable_layout), its chessboards
-    named after their tracks. If the images do not tell the axis of rotation (a single image, for
-    example), the camera is not placed: it has the focal length of board_tracks only, and no
-    chessboards."""
-    shape, square_size = board_tracks.model()
-    tracks = board_tracks.tracks(camera)
-    if all(len(t) < min_views for t in tracks):  # a single image, for example
-        return _not_placed(board_tracks, camera, f"no chessboard seen on {min_views} successive images")
+    """The layout of one camera from its own images (see turntable.turntable_layout), or a camera not
+    placed if its images do not tell the axis of rotation (a single image, for example): it has the
+    focal length of board_tracks only, and no chessboards."""
     try:
-        layout, _, _, chessboards = turntable_layout(
-            tracks, board_tracks.focal_length(camera), board_tracks.image_size(camera), square_size, shape,
-            clockwise, name=camera, min_views=min_views, tolerance=tolerance, seed=seed,
-        )
+        return turntable_layout(board_tracks, camera, clockwise, min_views, tolerance, seed)
     except ValueError as error:
+        if str(error).startswith(f"camera {camera}:"):  # contradicting names
+            raise
         return _not_placed(board_tracks, camera, str(error))
-    _name_chessboards(layout, board_tracks, camera, chessboards)
-    return layout
 
 
 # ------------------------------------------------------------------------------

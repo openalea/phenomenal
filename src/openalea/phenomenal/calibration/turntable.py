@@ -16,9 +16,10 @@ angles: the axis of rotation, where the camera and the chessboards are, which de
 chessboard, and which detections do not fit (a wrong rotation, or a wrong detection). It starts
 from the tracks of the chessboards and an estimate of the focal length (step 1, module
 `boards`), and gives a layout (step 2): a `Calibration` with no fit, the start of the bundle
-adjustment, and a report on how well the images tell it. The functions take plain inputs (arrays,
-dicts of rotations): `layout.estimate_camera_layout` uses them on a `BoardTracks`, for each camera,
-then places the cameras together.
+adjustment, and a report on how well the images tell it. The steps take plain inputs (arrays,
+dicts of rotations); :func:`turntable_layout` chains them on the tracks of one camera of a
+`BoardTracks`, and `layout.estimate_camera_layout` uses it for each camera, then places the
+cameras together.
 
 Nothing is assumed on the position of the camera and chessboards. The chessboards are all the
 same, and rigid. A camera above the turntable, even on its axis, is handled as one beside it.
@@ -385,59 +386,45 @@ def _quality(layout, name, ranked, found, detections, shape, tolerance, rejected
 # macros
 
 
-def turntable_layout(tracks, focal_length, image_size, square_size, shape, clockwise=True, name="camera",
-                     min_views=3, tolerance=0.25, seed=0):
-    """Where one camera and the chessboards turning in front of it are, with no fit
+def _name_chessboards(layout, board_tracks, camera, chessboards):
+    """Name the chessboards of the layout of a camera after the names of their tracks
 
-    The camera defines the world frame (see Calibration): the axis of rotation is z and, for a camera
-    beside the turntable, the camera is at (0, -distance, 0). For a camera within NEAR_AXIS degrees of the
-    axis, the frame is defined by its images (frame_convention 'image'). The focal length is the one
-    given: the layout is a start for the bundle adjustment, which fits everything on the corners.
+    A chessboard none of whose tracks is named gets the name left, if there is only one. Others keep
+    a number.
+    """
+    report = layout.layout_quality[camera]
+    if len(layout._targets) > len(board_tracks.boards):
+        report["warnings"].append(f"{len(layout._targets)} chessboards found, {len(board_tracks.boards)} declared: "
+                                  "one of them may be split (wrong rotations?)")
+        report["status"] = "warning"
+    names = {}
+    for k, name in enumerate(board_tracks.names(camera)):
+        if name is None or k not in chessboards:
+            continue
+        target = chessboards[k]
+        if names.get(target, name) != name:
+            raise ValueError(f"camera {camera}: one chessboard has tracks named {names[target]} and {name}")
+        names[target] = name
+    for name in set(names.values()):
+        if list(names.values()).count(name) > 1:
+            raise ValueError(f"camera {camera}: two chessboards have tracks named {name}")
+    unnamed = [t for t in layout._targets if t not in names]
+    left = [b for b in board_tracks.boards if b not in names.values()]
+    if len(unnamed) == 1 and len(left) == 1:
+        names[unnamed[0]] = left[0]
+    layout.rename_targets(names)
 
-    Args:
-        tracks: [{rotation: corners}, ...]: the detections of the chessboards, linked from one
-            image to the next (see track). All of them are identified at the end, the tracks
-            being only used to start
-        focal_length: an estimate of the focal length (pixels), see estimate_focal_length
-        image_size: (width, height) of the images
-        square_size: distance between two corners
-        shape: number of corners along the width and the height of the chessboards
-        clockwise: is the turntable rotating clockwise, seen from above?
-        name: name of the camera in the calibration
-        min_views: minimal number of images of a chessboard
-        tolerance: maximal mean distance between a detection and the projection of its
-            chessboard, relative to the distance between two corners on the image. Further
-            detections are rejected: wrong rotation, or wrong detection
-        seed: seed of the random trials of estimate_turntable
 
-    Returns:
-        layout: a Calibration of the camera, with the chessboards numbered from 0. Its
-            `layout_quality[name]` reports how well the images tell it, as a dict:
+def _turntable_layout(tracks, focal_length, image_size, square_size, shape, clockwise=True, name="camera",
+                      min_views=3, tolerance=0.25, seed=0):
+    """turntable_layout on plain inputs: the tracks of one camera, its focal length and image size,
+    and the model of the chessboards. Returns the layout, its chessboards numbered from 0, and:
 
-            - status: 'ok' or 'warning' (see warnings)
-            - placed: 'turntable' (from the rotation of the chessboards)
-            - images, detections: number of images with chessboards, and of chessboards found
-            - identified: number of detections identified as a chessboard
-            - rejected: the [rotation, track] of the detections that fit no chessboard (a wrong
-              rotation, or a wrong detection)
-            - error: median distance (pixels) between the corners identified and their projections
-            - ambiguity: error of the solution kept / error of the depth-reversed one (see
-              rank_solutions): close to 1 for a camera too far for its perspective to tell.
-              Harmless for a camera near the axis
-            - margin: distance of the worst detection identified to its projection, relative to
-              the tolerance: close to 1, the identification is fragile
-            - inclination: angle (degrees) between the optical axis and the downward vertical (0
-              above the turntable, looking down; 90 for a horizontal camera)
-            - frame_convention: see Calibration
-            - distance: distance (mm) from the camera to the axis of rotation
-            - focal_length: the focal length given (pixels), not fitted
-            - warnings: what to look at: an ambiguous solution, chessboards facing the axis, a
-              fragile identification, many detections rejected
-        found: the {chessboard: {rotation: corners}} of the detections identified, the corners in
-            the order of board_points
-        rejected: the list of the (rotation, track) of the detections that fit no chessboard, track
-            being the index of their track in tracks
-        boards: the {track: chessboard} of the tracks identified (by most of their detections)
+    - found: the {chessboard: {rotation: corners}} of the detections identified, the corners in
+      the order of board_points
+    - rejected: the list of the (rotation, track) of the detections that fit no chessboard, track
+      being the index of their track in tracks
+    - boards: the {track: chessboard} of the tracks identified (by most of their detections)
     """
     points = board_points(square_size, shape)
     detections, owners = _detections_and_tracks(tracks)
@@ -486,3 +473,62 @@ def turntable_layout(tracks, focal_length, image_size, square_size, shape, clock
                        [str(w.message) for w in caught])
     }
     return layout, found, rejected, boards
+
+
+def turntable_layout(board_tracks, camera, clockwise=True, min_views=3, tolerance=0.25, seed=0):
+    """Where one camera and the chessboards turning in front of it are, with no fit
+
+    The camera defines the world frame (see Calibration): the axis of rotation is z and, for a camera
+    beside the turntable, the camera is at (0, -distance, 0). For a camera within NEAR_AXIS degrees of the
+    axis, the frame is defined by its images (frame_convention 'image'). The focal length is the one
+    of board_tracks: the layout is a start for the bundle adjustment, which fits everything on the corners.
+
+    Args:
+        board_tracks: the BoardTracks of the cameras (see track_boards): the tracks of the camera
+            (all its detections are identified at the end, the tracks being only used to start),
+            its image size and focal length, and the chessboards (one model: all the same)
+        camera: name of the camera
+        clockwise: is the turntable rotating clockwise, seen from above?
+        min_views: minimal number of images of a chessboard
+        tolerance: maximal mean distance between a detection and the projection of its
+            chessboard, relative to the distance between two corners on the image. Further
+            detections are rejected: wrong rotation, or wrong detection
+        seed: seed of the random trials of estimate_turntable
+
+    Returns:
+        layout: a Calibration of the camera and of the chessboards it sees, named after the
+            names of their tracks (a number for those no track names, unless one name only is
+            left). Its `layout_quality[camera]` reports how well the images tell it, as a dict:
+
+            - status: 'ok' or 'warning' (see warnings)
+            - placed: 'turntable' (from the rotation of the chessboards)
+            - images, detections: number of images with chessboards, and of chessboards found
+            - identified: number of detections identified as a chessboard
+            - rejected: the [rotation, track] of the detections that fit no chessboard (a wrong
+              rotation, or a wrong detection)
+            - error: median distance (pixels) between the corners identified and their projections
+            - ambiguity: error of the solution kept / error of the depth-reversed one (see
+              rank_solutions): close to 1 for a camera too far for its perspective to tell.
+              Harmless for a camera near the axis
+            - margin: distance of the worst detection identified to its projection, relative to
+              the tolerance: close to 1, the identification is fragile
+            - inclination: angle (degrees) between the optical axis and the downward vertical (0
+              above the turntable, looking down; 90 for a horizontal camera)
+            - frame_convention: see Calibration
+            - distance: distance (mm) from the camera to the axis of rotation
+            - focal_length: the focal length of board_tracks (pixels), not fitted
+            - warnings: what to look at: an ambiguous solution, chessboards facing the axis, a
+              fragile identification, many detections rejected, more chessboards than declared
+
+    Raises:
+        ValueError: if the images do not tell the axis of rotation (no chessboard seen on
+            min_views successive images, or chessboards that do not turn around an axis), or if
+            the names of the tracks contradict each other
+    """
+    shape, square_size = board_tracks.model()
+    layout, _, _, chessboards = _turntable_layout(
+        board_tracks.tracks(camera), board_tracks.focal_length(camera), board_tracks.image_size(camera),
+        square_size, shape, clockwise, name=camera, min_views=min_views, tolerance=tolerance, seed=seed,
+    )
+    _name_chessboards(layout, board_tracks, camera, chessboards)
+    return layout
