@@ -8,18 +8,16 @@
 #
 # ==============================================================================
 """
-Layout of a single camera - tracked corners on a turntable system
+Layout of a single camera - several boards on a turntable system
 ==================================================================
 
-What the images of one fixed camera tell in 3D, when chessboards turn in front of it by known
-angles: the axis of rotation, where the camera and the chessboards are, which detection is which
-chessboard, and which detections do not fit (a wrong rotation, or a wrong detection). It starts
-from the tracks of the chessboards and an estimate of the focal length (step 1, module
-`boards`), and gives a layout (step 2): a `Calibration` with no fit, the start of the bundle
-adjustment, and a report on how well the images tell it. The steps take plain inputs (arrays,
-dicts of rotations); :func:`turntable_layout` chains them on the tracks of one camera of a
-`BoardTracks`, and `layout.estimate_camera_layout` uses it for each camera, then places the
-cameras together.
+Estimate the layout (where the camera and the chessboards are in 3D) from corners detections of a Board (module
+`boards`) turning in front of one fixed camera
+It returns a `Calibration` with no fit, that can be used as a start of a bundle
+adjustment, or a piece of the multiple camera - several boards positioning problem (module `layout`).
+
+ The sub-steps take plain python inputs (arrays, dicts of rotations); and :func:`turntable_layout` chains them on the tracks of one camera of a
+`BoardTracks`.
 
 Nothing is assumed on the position of the camera and chessboards. The chessboards are all the
 same, and rigid. A camera above the turntable, even on its axis, is handled as one beside it.
@@ -29,9 +27,8 @@ The steps, which :func:`turntable_layout` does all at once, are:
 1. :func:`estimate_poses` and :func:`estimate_turntable`: the poses of the chessboards on each
    image, and the axis around which they turn [1]_. :func:`rank_solutions` chooses between the
    scene and the scene with depth reversed.
-2. :func:`single_camera_layout`: the `Calibration` of the camera and chessboards, before any fit
-   (the bundle adjustment [2]_ is the next step).
-3. :func:`identification.identify`: each detection is the chessboard whose projection it is
+2. :func:`single_camera_layout`: build `Calibration` object of the best solution for camera and chessboards.
+3. :func:`identification.identify`: each detection is identified to the chessboard whose projection it is
    close to.
 
 References
@@ -39,8 +36,6 @@ References
 .. [1] Fitzgibbon, A. W., Cross, G., Zisserman, A. (1998). Automatic 3D model construction for
    turn-table sequences. 3D Structure from Multiple Images of Large-Scale Environments,
    LNCS 1506, 155-170.
-.. [2] Triggs, B., McLauchlan, P. F., Hartley, R. I., Fitzgibbon, A. W. (2000). Bundle
-   adjustment - a modern synthesis. Vision Algorithms: Theory and Practice, LNCS 1883, 298-372.
 """
 # ==============================================================================
 import warnings
@@ -191,6 +186,8 @@ def estimate_turntable(poses, clockwise=True, tolerance=0.15, trials=100, seed=0
         images.
 
     References:
+        .. [2] Triggs, B., McLauchlan, P. F., Hartley, R. I., Fitzgibbon, A. W. (2000). Bundle
+   adjustment - a modern synthesis. Vision Algorithms: Theory and Practice, LNCS 1883, 298-372.
         .. [5] Fischler, M. A., Bolles, R. C. (1981). Random sample consensus. Communications of
            the ACM 24, 381-395.
     """

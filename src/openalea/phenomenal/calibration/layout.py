@@ -8,36 +8,25 @@
 #
 # ==============================================================================
 """
-Layout of the cameras - where the cameras and the chessboards are, with no fit
-===============================================================================
+Layout of a several cameras - several boards from detected corners
+==================================================================
 
-Step 2 of the calibration of a turntable system: from the tracks of the chessboards on the images
-of each camera and an estimate of its focal length (step 1, module `boards`),
 :func:`estimate_camera_layout` finds where the cameras and the chessboards are, in the world frame
 of one of the cameras, the reference camera, with no fit. The result, a `Calibration`, is the start
-of the bundle adjustment (step 3), with a report on how well the images tell it. The steps are:
+of the bundle adjustment. The steps are:
 
-1. each camera alone: if its images tell the axis of rotation, the camera and the chessboards are
-   placed in a world frame that it defines (see `turntable.turntable_layout`).
-2. :func:`match_targets`: a camera placed by its own images is placed by superimposing its
-   chessboards on those already known, by a rotation around the axis and a height (all the
-   layouts share the axis of rotation). The chessboards superimposed are the same chessboards.
-   The match kept is the closest superimposition that keeps the names of the chessboards, and
-   the angles of the camera given by hand, if any.
-3. :func:`place_camera`: a camera whose images do not tell the axis of rotation (a single image,
-   for example) is placed from the chessboards already known: each of its detections, being one
-   of them, gives a position of the camera (perspective-n-point). The position kept is the one
-   that explains most detections.
-4. each detection of each camera is identified with the chessboards of the layout (see
+1. turntable layout estimation for each camera alone (see `turntable.turntable_layout`); and choice of reference camera
+2. :func:`match_targets`: a camera placed by its own images (sucessfull turntable estimation) is placed by superimposing its
+   chessboards on those already known.
+3. :func:`place_camera`: a camera not placed by its own images (eg.g a single image) is placed using layout found on another camera.
+4. each detection of each camera is (re)-identified with the chessboards of the layout (see
    `identification.identify`), and the chessboards are named after the names of their tracks.
 
-The names of the chessboards, when the hints of the boards tell them (see `boards.Board`), tell
-which chessboard is which between cameras. Otherwise, chessboards placed symmetrically around the
-axis do not tell it: the report says it, and the approximate angles of the cameras can be given
-by hand (rotation to south and inclination, see :func:`camera_angles`).
+The layout uses, when provided, the hints of the boards (see `boards.Board`), to tell
+which chessboard is which between cameras. If, despite this, the layout cannot be found the report says it, and the
+ layout can be completed with simple indication by hand (rotation to south and inclination, see :func:`camera_angles`).
 
-The sequence of steps (tracks, match between cameras, order of the corners) follows the prototype
-of Renaud Fournier for the PhenoArch production pipeline (2026), which fits sine curves to the
+We thank Renaud Fournier for developing a prototype of this algorithm, fitting expected sine curves to the
 trajectories on the images.
 """
 # ======# ==============================================================================
