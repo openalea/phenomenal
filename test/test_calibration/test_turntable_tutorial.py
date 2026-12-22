@@ -86,3 +86,28 @@ def test_turntable_layout_seeds():
         errors = [phm_calib.turntable_layout(tracked, "side", seed=seed).layout_quality["side"]["error"]
                   for seed in range(5)]
     assert max(errors) < 0.7 and max(errors) - min(errors) < 0.05
+
+
+def test_candidate_positions():
+    """The top camera (one image) among the positions that the chessboards of the side camera explain"""
+    tracked = tutorial_board_tracks()
+    shape = tracked.model()[0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        side = phm_calib.turntable_layout(tracked, "side")
+    names = tracked.detection_names("top")
+    assert names == {0: [tracked.names("top")[k] for k in tracked.owners("top")[0]]}
+    arguments = ("top", tracked.detections("top"), tracked.image_size("top"), tracked.focal_length("top"), shape)
+    named = phm_calib.candidate_positions(side, *arguments, names=names)
+    free = phm_calib.candidate_positions(side, *arguments)
+    # the names only keep some of the positions; both choose the same one, above the turntable
+    assert 1 < len(named) < len(free)
+    for positions in (named, free):
+        assert [p["identified"] for p in positions] == sorted((p["identified"] for p in positions), reverse=True)
+        assert positions[0]["identified"] == 2 and positions[0]["inclination"] < 2
+        assert all(p["identified"] < 2 for p in positions[1:])
+    # the other side, as the side camera sees the turntable: a half turn of the chessboards
+    assert any(abs(p["rotation_to_south"]) > 170 and p["inclination"] < 10 for p in free)
+    assert not any(abs(p["rotation_to_south"]) > 170 and p["inclination"] < 10 for p in named)
+    kept, ambiguity = phm_calib.place_camera(side, *arguments, names=names)
+    assert phm_calib.camera_angles(kept, "top") == {k: named[0][k] for k in ("rotation_to_south", "inclination")}

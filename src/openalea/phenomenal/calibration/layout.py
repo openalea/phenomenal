@@ -54,7 +54,7 @@ from .identification import _chessboards_of_tracks, _distances, _identify
 from .object import Calibration, CalibrationCamera, CalibrationFrame
 from .turntable import FRAGILE, MAX_REJECTED, _inclination, turntable_layout
 
-__all__ = ["camera_angles", "estimate_camera_layout", "match_targets", "place_camera"]
+__all__ = ["camera_angles", "candidate_positions", "estimate_camera_layout", "match_targets", "place_camera"]
 
 AMBIGUOUS = 0.7
 """Ambiguity (error of the solution kept / error of the next one) above which a camera is said ambiguous"""
@@ -272,15 +272,15 @@ def _score(layout, camera, detections, shape, tolerance):
     return -len(assigned), float(numpy.median(errors)) if errors else numpy.inf, found, assigned
 
 
-def place_camera(layout, camera, detections, image_size, focal_length, shape, names=None, expected=None,
-                 angle_tolerance=45, tolerance=0.25, max_images=10):
-    """Place a camera from the chessboards of a layout made with other cameras, with no fit
+def candidate_positions(layout, camera, detections, image_size, focal_length, shape, names=None, tolerance=0.25,
+                        max_images=10, number=8):
+    """Positions of a camera that the chessboards of a layout made with other cameras explain, with no fit
 
     This is for a camera that sees the chessboards on too few images to find the axis of rotation by
     itself (see `turntable.turntable_layout`): one image can be enough. Each detection, being
     one of the chessboards of the layout, in one of the orders of its corners, gives a position of
-    the camera (perspective-n-point). The position kept is the one that explains most detections;
-    the camera is then placed from all the corners it identifies.
+    the camera (perspective-n-point). The best distinct positions (many detections give the same
+    one) are then placed from all the corners they identify.
 
     Args:
         layout: a Calibration of other cameras
@@ -290,18 +290,19 @@ def place_camera(layout, camera, detections, image_size, focal_length, shape, na
         focal_length: estimate of the focal length (pixels), see boards.estimate_focal_length
         shape: number of corners along the width and the height of the chessboards
         names: {rotation: [name, ...]}, the name of the chessboard of each detection, or None if it is
-            not known: a named detection is only tried as the chessboard of this name, if layout has one
-        expected: {'rotation_to_south': angle, 'inclination': angle}, approximate angles (degrees) of
-            the camera, any of the two (see camera_angles): positions further than angle_tolerance
-            are not kept
-        angle_tolerance: maximal difference (degrees) with the angles expected
+            not known (see BoardTracks.detection_names): a named detection is only tried as the
+            chessboard of this name, if layout has one
         tolerance: maximal mean distance between a detection and the projection of its chessboard,
             relative to the distance between two corners on the image (see identification.identify)
         max_images: number of images whose detections are tried
+        number: maximal number of positions returned
 
     Returns:
-        the layout with the camera, and the ambiguity of its position: its error relative to the one of
-        the next best position (0: certain, 1: both are as good)
+        a list of dicts, the position that identifies most detections first, then the one closest
+        to them: 'layout' (the layout with the camera), 'identified' (number of detections
+        identified), 'error' (median distance, in pixels, between the corners identified and their
+        projections), and the angles of the camera, 'rotation_to_south' and 'inclination' (see
+        camera_angles). Positions differ by more than 5 degrees in one of these angles.
     """
     width, height = image_size
     matrix = numpy.array([[focal_length, 0, width / 2.0], [0, focal_length, height / 2.0], [0, 0, 1]])
@@ -332,32 +333,57 @@ def place_camera(layout, camera, detections, image_size, focal_length, shape, na
                     if trial is not None:
                         candidates.append((*_score(trial, camera, detections, shape, tolerance)[:2], trial))
     candidates = [c for c in candidates if c[0] < 0]
-    if len(candidates) == 0:
-        raise ValueError("no position of the camera fits the known chessboards")
 
-    # the best distinct positions (many detections give the same one), placed from all the corners they identify
+    # the best distinct positions, placed from all the corners they identify
     candidates.sort(key=lambda c: c[:2])
     distinct = []
     for _, _, trial in candidates:
         angles = camera_angles(trial, camera)
         if all(any(_difference(angles[k], other[k]) > 5 for k in angles) for other, _ in distinct):
             distinct.append((angles, trial))
-    trials = []
-    for _, trial in distinct[:8]:
+    positions = []
+    for _, trial in distinct[:number]:
         found = _score(trial, camera, detections, shape, tolerance)[2]
         points = numpy.concatenate([world[t, r] for t, views in found.items() for r in views])
         corners = numpy.concatenate([uv for views in found.values() for uv in views.values()])
         trial = pose(points, corners) or trial
-        if _agrees(trial, camera, expected, angle_tolerance):
-            number, error = _score(trial, camera, detections, shape, tolerance)[:2]
-            trials.append((number, error, camera_angles(trial, camera)["rotation_to_south"], trial))
-    if len(trials) == 0:
+        identified, error = _score(trial, camera, detections, shape, tolerance)[:2]
+        positions.append({"layout": trial, "identified": -identified, "error": error, **camera_angles(trial, camera)})
+    positions.sort(key=lambda p: (-p["identified"], p["error"]))
+    return positions
+
+
+def place_camera(layout, camera, detections, image_size, focal_length, shape, names=None, expected=None,
+                 angle_tolerance=45, tolerance=0.25, max_images=10):
+    """Place a camera from the chessboards of a layout made with other cameras, with no fit
+
+    The position kept is the one of candidate_positions that explains most detections, then the
+    one closest to them, among those that have the angles expected.
+
+    Args:
+        layout, camera, detections, image_size, focal_length, shape, names, tolerance, max_images:
+            see candidate_positions
+        expected: {'rotation_to_south': angle, 'inclination': angle}, approximate angles (degrees) of
+            the camera, any of the two (see camera_angles): positions further than angle_tolerance
+            are not kept
+        angle_tolerance: maximal difference (degrees) with the angles expected
+
+    Returns:
+        the layout with the camera, and the ambiguity of its position: its error relative to the one of
+        the next best position (0: certain, 1: both are as good)
+    """
+    positions = candidate_positions(layout, camera, detections, image_size, focal_length, shape, names, tolerance,
+                                    max_images)
+    if len(positions) == 0:
+        raise ValueError("no position of the camera fits the known chessboards")
+    positions = [p for p in positions if _agrees(p["layout"], camera, expected, angle_tolerance)]
+    if len(positions) == 0:
         raise ValueError(f"no position of the camera gives the angles {expected}")
-    trials.sort(key=lambda t: t[:2])
-    number, error, angle, trial = trials[0]
-    others = [e for n, e, a, _ in trials[1:] if n == number and _difference(a, angle) > 5]
-    ambiguity = float(error / others[0]) if others and others[0] > 0 else 0.0
-    return trial, ambiguity
+    best = positions[0]
+    others = [p["error"] for p in positions[1:] if p["identified"] == best["identified"]
+              and _difference(p["rotation_to_south"], best["rotation_to_south"]) > 5]
+    ambiguity = float(best["error"] / others[0]) if others and others[0] > 0 else 0.0
+    return best["layout"], ambiguity
 
 
 # ------------------------------------------------------------------------------
@@ -586,8 +612,7 @@ def estimate_camera_layout(board_tracks, reference_camera=None, given=None, cloc
     for c in cameras:
         if c in details:
             continue
-        track_names = board_tracks.names(c)
-        names = {r: [track_names[k] for k in tracks] for r, tracks in owners[c].items()}
+        names = board_tracks.detection_names(c)
         arguments = dict(layout=composite, camera=c, detections=detections[c], image_size=board_tracks.image_size(c),
                          focal_length=board_tracks.focal_length(c), shape=shape, expected=expected[c],
                          angle_tolerance=angle_tolerance, tolerance=tolerance)

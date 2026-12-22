@@ -1105,6 +1105,12 @@ class BoardTracks:
 
         return _detections_and_tracks(self.tracks(camera))[1]
 
+    def detection_names(self, camera):
+        """{rotation: [name, ...]}: the name of the chessboard of each detection of detections(camera),
+        or None if it is not known (see names)"""
+        names = self.names(camera)
+        return {r: [names[k] for k in tracks] for r, tracks in self.owners(camera).items()}
+
     def model(self):
         """(shape, square_size) of the chessboards, if they are all the same model"""
         models = {b.model for b in self.boards.values()}
