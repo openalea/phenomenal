@@ -54,8 +54,13 @@ def identify(detections, projections, shape, tolerance=0.25):
             projections
         assigned: a {(rotation, index): board} dict, which detection is which chessboard (to
             follow a detection back to its track)
+        distances: a {(rotation, index): (board, pixels, squares)} dict, the mean distance
+            between the corners of each detection and the projection of its chessboard, in pixels
+            and relative to the distance between two corners on the image (the one compared to
+            tolerance). For a rejected detection, the chessboard is the closest one (None if no
+            chessboard is projected on its image)
     """
-    found, rejected, assigned = {}, [], {}
+    found, rejected, assigned, distances = {}, [], {}, {}
     for rotation in sorted(detections):
         choices = []
         boards = [front_corners(c, shape) for c in detections[rotation]]
@@ -63,31 +68,37 @@ def identify(detections, projections, shape, tolerance=0.25):
             spacing = _spacing(board, shape)
             for name, uv in projections.get(rotation, {}).items():
                 for order in corner_orders(shape):
-                    error = numpy.linalg.norm(board[order] - uv, axis=1).mean() / spacing
-                    if error < tolerance:
-                        choices.append((error, i, name, order))
+                    pixels = numpy.linalg.norm(board[order] - uv, axis=1).mean()
+                    choices.append((pixels / spacing, pixels, i, name, order))
+        choices.sort(key=lambda c: c[0])
         used_boards, used_names = set(), set()
-        for _, i, name, order in sorted(choices, key=lambda c: c[0]):
-            if i not in used_boards and name not in used_names:
+        for error, pixels, i, name, order in choices:
+            if error < tolerance and i not in used_boards and name not in used_names:
                 found.setdefault(name, {})[rotation] = boards[i][order]
                 assigned[rotation, i] = name
+                distances[rotation, i] = (name, float(pixels), float(error))
                 used_boards.add(i)
                 used_names.add(name)
-        rejected += [(rotation, i) for i in range(len(boards)) if i not in used_boards]
-    return found, rejected, assigned
+        for i in range(len(boards)):
+            if i not in used_boards:
+                rejected.append((rotation, i))
+                closest = next((c for c in choices if c[2] == i), None)  # choices are sorted
+                distances[rotation, i] = (None, None, None) if closest is None else (
+                    closest[3], float(closest[1]), float(closest[0]))
+    return found, rejected, assigned, distances
 
 
 def _identify(calibration, name, detections, shape, tolerance):
     """Identify the detections of a camera by the projections of the targets of a calibration
 
-    Returns found, rejected and assigned (see identify)
+    Returns found, rejected and assigned (see identify), not the distances
     """
     projections = {
         r: {k: calibration.get_target_projected(name, k, r) for k in calibration._targets}
         for r, boards in detections.items()
         if len(boards) > 0
     }
-    return identify(detections, projections, shape, tolerance)
+    return identify(detections, projections, shape, tolerance)[:3]
 
 
 def _chessboards_of_tracks(assigned, owners):
