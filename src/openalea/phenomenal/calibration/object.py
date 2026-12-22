@@ -315,7 +315,7 @@ class Calibration(object):
             self.frames = frames
         else:
             self.frames = {}
-        # {camera: report} of how well the images tell the layout of a camera (see turntable.estimate_camera_layout)
+        # {camera: report} of how well the images tell the layout of a camera (see layout.estimate_camera_layout)
         self.layout_quality = {}
 
     @property
@@ -517,7 +517,7 @@ class Calibration(object):
 
     def is_placed(self, id_camera):
         """Is the position of a camera known? (not for a camera with a single image: see
-        turntable.estimate_camera_layout)"""
+        layout.estimate_camera_layout)"""
         return self._cameras[id_camera].placed
 
     def world_frame(self, camera):

@@ -58,35 +58,21 @@ def test_track_boards():
 
 
 def test_estimate_camera_layout(tmp_path):
-    tracked = tutorial_board_tracks()
-    layout = phm_calib.estimate_camera_layout(tracked, "side")
-    assert sorted(layout._targets) == ["north", "south"]  # north: the one left
-    assert layout._targets["south"]._pos_y < 0 < layout._targets["north"]._pos_y  # south: side of the camera
-    report = layout.layout_quality["side"]
-    assert report["status"] == "ok"
-    assert report["rejected"] == [[156, 0]]  # (rotation, track)
-    assert report["identified"] == 89 and report["error"] < 1
-    layout.dump(tmp_path / "side.json")
-    assert phm_calib.Calibration.load(tmp_path / "side.json").layout_quality == layout.layout_quality
-    with pytest.warns(UserWarning, match="only the focal length is known"):
-        top = phm_calib.estimate_camera_layout(tracked, "top")  # one image: its focal length only
-    assert not top.is_placed("top") and top.layout_quality["top"]["status"] == "not placed"
-    assert top._cameras["top"]._focal_length_x == tracked.focal_length("top")
-
-
-def test_complete_layout(tmp_path):
     """The top camera, with a single image, is placed from the chessboards of the side camera, their names
     telling which is which"""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        layout = phm_calib.complete_layout(tutorial_board_tracks())
-    assert sorted(layout._targets) == ["north", "south"]
+        layout = phm_calib.estimate_camera_layout(tutorial_board_tracks())
+    assert sorted(layout._targets) == ["north", "south"]  # north: the one left on the side camera
+    assert layout._targets["south"]._pos_y < 0 < layout._targets["north"]._pos_y  # south: side of the camera
     side, top = (layout.layout_quality[c] for c in ("side", "top"))
-    assert side["placed"] == "reference" and side["rejected"] == [[156, 0]]
+    assert side["placed"] == "reference" and side["rejected"] == [[156, 0]]  # (rotation, track)
+    assert side["identified"] == 89 and side["error"] < 1
     assert top["placed"] == "resection" and top["resection"]["decided_by"] == "names"
     assert top["status"] == "ok" and top["identified"] == 2 and top["error"] < 3
     assert top["inclination"] < 2
-    assert min(top["rotation_to_south"], 360 - top["rotation_to_south"]) < 5  # bottom of its image to the side camera
+    assert abs(top["rotation_to_south"]) < 5  # bottom of its image to the side camera
+    assert top["alone"]["status"] == "not placed"
     layout.dump(tmp_path / "calibration_layout.json")
     assert phm_calib.Calibration.load(tmp_path / "calibration_layout.json").layout_quality == layout.layout_quality
 

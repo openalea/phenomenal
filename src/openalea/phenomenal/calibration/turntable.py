@@ -17,10 +17,8 @@ chessboard, and which detections do not fit (a wrong rotation, or a wrong detect
 from the tracks of the chessboards and an estimate of the focal length (step 1, module
 `boards`), and gives a layout (step 2): a `Calibration` with no fit, the start of the bundle
 adjustment, and a report on how well the images tell it. The functions take plain inputs (arrays,
-dicts of rotations), except :func:`estimate_camera_layout` (or :func:`estimate_camera_layouts`
-for all of them), which uses them on a `BoardTracks` and names the chessboards after its tracks.
-A camera with a single image, or whose chessboards do not tell the axis, only gets its focal
-length: its layout has the camera, not placed, and no chessboards.
+dicts of rotations): `layout.estimate_camera_layout` uses them on a `BoardTracks`, for each camera,
+then places the cameras together.
 
 Nothing is assumed on the position of the camera and chessboards. The chessboards are all the
 same, and rigid. A camera above the turntable, even on its axis, is handled as one beside it.
@@ -55,8 +53,6 @@ from .boards import _detections_and_tracks, _matrix, _some, _spacing, board_poin
 from .identification import _chessboards_of_tracks, _distances, _identify
 
 __all__ = [
-    "estimate_camera_layout",
-    "estimate_camera_layouts",
     "estimate_poses",
     "estimate_turntable",
     "rank_solutions",
@@ -378,8 +374,8 @@ def _quality(layout, name, ranked, found, detections, shape, tolerance, rejected
         report["warnings"].append(f"fragile identification: a detection is at {margin:.0%} of the tolerance from "
                                   "its projection")
     if n_detections and len(rejected) > MAX_REJECTED * n_detections:
-        report["warnings"].append(f"{len(rejected)} of {n_detections} detections fit no chessboard (wrong rotation, "
-                                  "or wrong detection)")
+        report["warnings"].append(f"many detections rejected: {len(rejected)} of {n_detections} fit no chessboard "
+                                  "(wrong rotation, or wrong detection)")
     if report["warnings"]:
         report["status"] = "warning"
     return report
@@ -416,8 +412,27 @@ def turntable_layout(tracks, focal_length, image_size, square_size, shape, clock
 
     Returns:
         layout: a Calibration of the camera, with the chessboards numbered from 0. Its
-            `layout_quality[name]` is the report on how well the images tell it (see
-            estimate_camera_layout)
+            `layout_quality[name]` reports how well the images tell it, as a dict:
+
+            - status: 'ok' or 'warning' (see warnings)
+            - placed: 'turntable' (from the rotation of the chessboards)
+            - images, detections: number of images with chessboards, and of chessboards found
+            - identified: number of detections identified as a chessboard
+            - rejected: the [rotation, track] of the detections that fit no chessboard (a wrong
+              rotation, or a wrong detection)
+            - error: median distance (pixels) between the corners identified and their projections
+            - ambiguity: error of the solution kept / error of the depth-reversed one (see
+              rank_solutions): close to 1 for a camera too far for its perspective to tell.
+              Harmless for a camera near the axis
+            - margin: distance of the worst detection identified to its projection, relative to
+              the tolerance: close to 1, the identification is fragile
+            - inclination: angle (degrees) between the optical axis and the downward vertical (0
+              above the turntable, looking down; 90 for a horizontal camera)
+            - frame_convention: see Calibration
+            - distance: distance (mm) from the camera to the axis of rotation
+            - focal_length: the focal length given (pixels), not fitted
+            - warnings: what to look at: an ambiguous solution, chessboards facing the axis, a
+              fragile identification, many detections rejected
         found: the {chessboard: {rotation: corners}} of the detections identified, the corners in
             the order of board_points
         rejected: the list of the (rotation, track) of the detections that fit no chessboard, track
@@ -471,134 +486,3 @@ def turntable_layout(tracks, focal_length, image_size, square_size, shape, clock
                        [str(w.message) for w in caught])
     }
     return layout, found, rejected, boards
-
-
-# on a BoardTracks
-
-
-def _not_placed(board_tracks, camera, reason):
-    """The layout of a camera that is not placed: its image size and its focal length only"""
-    unplaced = CalibrationCamera()
-    unplaced._width_image, unplaced._height_image = board_tracks.image_size(camera)
-    unplaced._focal_length_x, unplaced._aspect_ratio = board_tracks.focal_length(camera), 1
-    layout = Calibration(cameras={camera: unplaced}, reference_camera=camera)
-    detections = _detections_and_tracks(board_tracks.tracks(camera))[0]
-    layout.layout_quality = {camera: {
-        "status": "not placed",
-        "placed": None,
-        "images": len(detections),
-        "detections": sum(len(boards) for boards in detections.values()),
-        "focal_length": float(board_tracks.focal_length(camera)),
-        "warnings": [f"{reason}: only the focal length is known. The camera can be placed with the other cameras, "
-                     "or given by hand"],
-    }}
-    return layout
-
-
-def estimate_camera_layout(board_tracks, camera, clockwise=True, min_views=3, tolerance=0.25, seed=0):
-    """Where one camera and the chessboards turning in front of it are, from its own images, with no fit
-
-    See `turntable_layout` for the steps and the parameters. The chessboards found get the names of
-    the boards declared, from the names of their tracks: a chessboard none of whose tracks is named
-    gets the name left, if there is only one. Others keep a number.
-
-    Parameters
-    ----------
-    board_tracks : BoardTracks
-    camera : str
-        name of the camera
-
-    Returns
-    -------
-    Calibration
-        the layout of the camera alone, its own reference (see `Calibration`): the start of the
-        bundle adjustment. If the images do not tell the axis of rotation (a single image, for
-        example), the camera is not placed (`layout.is_placed(camera)` is False): it has the focal
-        length of board_tracks only, and no chessboards.
-
-        `layout.layout_quality[camera]` reports how well the images tell the layout, as a dict:
-
-        - status: 'ok', 'warning' (see warnings) or 'not placed'
-        - placed: 'turntable' (from the rotation of the chessboards), or None
-        - images, detections: number of images with chessboards, and of chessboards found
-        - identified: number of detections identified as a chessboard
-        - rejected: the [rotation, track] of the detections that fit no chessboard (a wrong rotation,
-          or a wrong detection)
-        - error: median distance (pixels) between the corners identified and their projections
-        - ambiguity: error of the solution kept / error of the depth-reversed one (see rank_solutions):
-          close to 1 for a camera too far for its perspective to tell. Harmless for a camera near
-          the axis
-        - margin: distance of the worst detection identified to its projection, relative to the
-          tolerance: close to 1, the identification is fragile
-        - inclination: angle (degrees) between the optical axis and the downward vertical (0 above
-          the turntable, looking down; 90 for a horizontal camera)
-        - frame_convention: see Calibration
-        - distance: distance (mm) from the camera to the axis of rotation
-        - focal_length: the focal length of board_tracks (pixels), not fitted
-        - warnings: what to look at: an ambiguous solution, chessboards facing the axis, a fragile
-          identification, many detections rejected, more chessboards than declared, chessboards not
-          named, or why the camera is not placed. They are also given as Python warnings.
-    """
-    shape, square_size = board_tracks.model()
-    tracks = board_tracks.tracks(camera)
-    if all(len(t) < min_views for t in tracks):  # a single image, for example
-        layout = _not_placed(board_tracks, camera, f"no chessboard seen on {min_views} successive images")
-    else:
-        try:
-            layout, _, _, chessboards = turntable_layout(
-                tracks, board_tracks.focal_length(camera), board_tracks.image_size(camera), square_size, shape,
-                clockwise, name=camera, min_views=min_views, tolerance=tolerance, seed=seed,
-            )
-        except ValueError as error:
-            layout = _not_placed(board_tracks, camera, str(error))
-        else:
-            _name_chessboards(layout, board_tracks, camera, chessboards)
-    report = layout.layout_quality[camera]
-    for message in report["warnings"]:
-        warnings.warn(f"camera {camera}: {message}", stacklevel=2)
-    return layout
-
-
-def _name_chessboards(layout, board_tracks, camera, chessboards):
-    """Name the chessboards of a layout after the names of their tracks (see estimate_camera_layout)"""
-    report = layout.layout_quality[camera]
-    if len(layout._targets) > len(board_tracks.boards):
-        report["warnings"].append(f"{len(layout._targets)} chessboards found, {len(board_tracks.boards)} declared: "
-                                  "one of them may be split (wrong rotations?)")
-        report["status"] = "warning"
-    names = {}
-    for k, name in enumerate(board_tracks.names(camera)):
-        if name is None or k not in chessboards:
-            continue
-        target = chessboards[k]
-        if names.get(target, name) != name:
-            raise ValueError(f"camera {camera}: one chessboard has tracks named {names[target]} and {name}")
-        names[target] = name
-    for name in set(names.values()):
-        if list(names.values()).count(name) > 1:
-            raise ValueError(f"camera {camera}: two chessboards have tracks named {name}")
-    unnamed = [t for t in layout._targets if t not in names]
-    left = [b for b in board_tracks.boards if b not in names.values()]
-    if len(unnamed) == 1 and len(left) == 1:
-        names[unnamed[0]] = left[0]
-    elif unnamed and left:
-        report["warnings"].append(f"chessboards {unnamed} are not named (no hint tells which of {', '.join(left)} "
-                                  "they are)")
-        report["status"] = "warning"
-    layout.rename_targets(names)
-
-
-def estimate_camera_layouts(board_tracks, **kwargs):
-    """estimate_camera_layout for all the cameras, each from its own images
-
-    Parameters
-    ----------
-    board_tracks : BoardTracks
-    kwargs : parameters of estimate_camera_layout
-
-    Returns
-    -------
-    dict
-        {camera: layout} (see estimate_camera_layout)
-    """
-    return {camera: estimate_camera_layout(board_tracks, camera, **kwargs) for camera in board_tracks.cameras}

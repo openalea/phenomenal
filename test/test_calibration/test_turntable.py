@@ -4,15 +4,13 @@ import warnings
 
 import numpy
 import pytest
-from test_boards import check, detections, focal_of, synthetic_tracks
+from test_boards import check, detections, focal_of
 from turntable_system import POINTS, SHAPE, SIZES, SQUARE, image_points, setup
 
 from openalea.phenomenal.calibration.boards import corner_orders, track
 from openalea.phenomenal.calibration.calibration import CalibrationSolver
-from openalea.phenomenal.calibration.object import BoardTracks, Calibration
+from openalea.phenomenal.calibration.object import Calibration
 from openalea.phenomenal.calibration.turntable import (
-    estimate_camera_layout,
-    estimate_camera_layouts,
     estimate_poses,
     estimate_turntable,
     rank_solutions,
@@ -137,85 +135,3 @@ def test_turntable_layout(id_camera, clockwise):
 def test_errors():
     with pytest.raises(ValueError, match="successive"):
         turntable_layout([{0: POINTS[:, :2]}], 4000, SIZES["side"], SQUARE, SHAPE)
-
-
-# on a BoardTracks
-
-
-def check_names(calibration, layout, camera, views):
-    """The chessboards found are those of their names: their projections are close to the truth"""
-    for name in layout._targets:
-        for rotation in list(views[camera][name])[::10]:
-            truth = calibration.get_target_projected(camera, name, rotation)
-            projected = layout.get_target_projected(camera, name, rotation)
-            assert min(numpy.linalg.norm(projected[order] - truth, axis=-1).mean() for order in corner_orders(SHAPE)) < 3
-
-
-def test_estimate_camera_layout(tmp_path):
-    hints = {"blue": {"cardinal": {"top": "right"}, "seen": {"side": 90}}, "red": {"cardinal": {"top": "left"}}}
-    calibration, views, tracked = synthetic_tracks(hints)
-    assert tracked.names("side") == ["blue", None]
-    assert sorted(tracked.names("top")) == ["blue", "red"]
-    layouts = estimate_camera_layouts(tracked)
-    for camera in ("side", "top"):
-        layout = layouts[camera]
-        assert isinstance(layout, Calibration) and layout.is_placed(camera)
-        assert sorted(layout._targets) == ["blue", "red"]  # on the side camera, red is the one left
-        assert layout.layout_quality[camera]["status"] == "ok"
-        check_names(calibration, layout, camera, views)
-    # a layout is saved in JSON, with its target points and its quality report
-    layouts["side"].dump(tmp_path / "side.json")
-    loaded = Calibration.load(tmp_path / "side.json")
-    assert loaded.layout_quality == layouts["side"].layout_quality
-    assert sorted(loaded._targets_points) == ["blue", "red"]
-    numpy.testing.assert_allclose(loaded.get_target_projected("side", "red", 90),
-                                  layouts["side"].get_target_projected("side", "red", 90))
-
-
-def test_estimate_camera_layout_unnamed():
-    calibration, views, tracked = synthetic_tracks({}, cameras=("top",))
-    with pytest.warns(UserWarning, match="not named"):
-        layout = estimate_camera_layout(tracked, "top")
-    assert sorted(layout._targets) == [0, 1]
-    report = layout.layout_quality["top"]
-    assert report["status"] == "warning" and "not named" in report["warnings"][0]
-
-
-def test_estimate_camera_layout_more_chessboards():
-    """Two chessboards found, one declared"""
-    calibration, views, tracked = synthetic_tracks({}, cameras=("top",))
-    one = BoardTracks([next(iter(tracked.boards.values()))])
-    one.add_camera("top", SIZES["top"], tracked.focal_length("top"), tracked.tracks("top"), [[], []])
-    with pytest.warns(UserWarning) as record:
-        layout = estimate_camera_layout(one, "top")
-    messages = [str(w.message) for w in record]
-    assert any("2 chessboards found, 1 declared" in m for m in messages) and any("not named" in m for m in messages)
-    assert layout.layout_quality["top"]["status"] == "warning"
-
-
-def test_estimate_camera_layout_conflict():
-    """Two tracks of one chessboard, named differently"""
-    calibration, views, tracked = synthetic_tracks({}, cameras=("top",))
-    first = tracked.tracks("top")[0]
-    rotations = list(first)
-    halves = [{r: first[r] for r in rotations[:30]}, {r: first[r] for r in rotations[30:]}]
-    tracked.add_camera("top", SIZES["top"], tracked.focal_length("top"), halves + tracked.tracks("top")[1:],
-                       [["blue"], ["red"], ["blue", "red"]])
-    with pytest.raises(ValueError, match="one chessboard has tracks named"):
-        estimate_camera_layout(tracked, "top")
-
-
-def test_estimate_camera_layout_one_image():
-    """One image: the focal length only"""
-    calibration, views, tracked = synthetic_tracks({})
-    single = BoardTracks(tracked.boards.values())
-    single.add_camera("top", SIZES["top"], 4500, [{0: t[0]} for t in tracked.tracks("top") if 0 in t])
-    with pytest.warns(UserWarning, match="only the focal length is known"):
-        layout = estimate_camera_layout(single, "top")
-    assert isinstance(layout, Calibration) and not layout.is_placed("top")
-    assert layout._targets == {} and "not placed" in str(layout)
-    camera = layout._cameras["top"]
-    assert camera._focal_length_x == 4500 and (camera._width_image, camera._height_image) == SIZES["top"]
-    assert camera._pos_x is None
-    report = layout.layout_quality["top"]
-    assert report["status"] == "not placed" and report["images"] == 1 and report["detections"] == 2

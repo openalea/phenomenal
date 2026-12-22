@@ -4,12 +4,13 @@ import warnings
 
 import numpy
 import pytest
+from test_boards import synthetic_tracks
 from turntable_system import SHAPE, SIZES, SQUARE, image_points, setup
 
-from openalea.phenomenal.calibration import Board, estimate_camera_layout, track_boards
+from openalea.phenomenal.calibration import Board, BoardTracks, track_boards
 from openalea.phenomenal.calibration.boards import corner_orders
 from openalea.phenomenal.calibration.identification import _identify
-from openalea.phenomenal.calibration.layout import camera_angles, complete_layout
+from openalea.phenomenal.calibration.layout import camera_angles, estimate_camera_layout
 
 
 def detect(calibration, step=6, noise=0.2, seed=0):
@@ -66,11 +67,11 @@ def facing(layout, target):
 def quiet(*args, **kwargs):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        return complete_layout(*args, **kwargs)
+        return estimate_camera_layout(*args, **kwargs)
 
 
 @pytest.mark.parametrize("clockwise", [True, False])
-def test_complete_layout(clockwise):
+def test_estimate_camera_layout(clockwise):
     calibration = setup(clockwise=clockwise)
     expected, detections = detect(calibration)
     # red faces the side camera at 270 degrees if clockwise
@@ -111,20 +112,9 @@ def test_default_names():
     """No hint: the chessboards are named in the order in which they face the reference camera"""
     _, detections = detect(setup())
     with pytest.warns(UserWarning, match="no hint tells which chessboards are blue, red"):
-        layout = complete_layout(tracked(detections))
+        layout = estimate_camera_layout(tracked(detections))
     assert [facing(layout, t) for t in ("blue", "red")] == pytest.approx([90, 270], abs=2)
     assert "no hint tells" in layout.layout_quality["side"]["warnings"][0]
-
-
-def test_layouts_given():
-    """The layouts of the cameras alone, made before"""
-    expected, detections = detect(setup())
-    board_tracks = tracked(detections, SEEN)
-    side = estimate_camera_layout(board_tracks, "side")
-    assert sorted(side._targets) == ["blue", "red"]
-    check(quiet(board_tracks, layouts={"side": side}), board_tracks, expected)
-    with pytest.raises(ValueError, match="should be made by estimate_camera_layout for camera 'top'"):
-        complete_layout(board_tracks, layouts={"top": side})
 
 
 def test_wrong_rotations():
@@ -138,7 +128,7 @@ def test_wrong_rotations():
     board_tracks = tracked(detections, {"blue": {"seen": {"side": 84}}, "red": SEEN["red"]})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # many detections rejected on top
-        layout = complete_layout(board_tracks)
+        layout = estimate_camera_layout(board_tracks)
     rejected = {(c, r) for c in ("side", "top") for r, _ in layout.layout_quality[c]["rejected"]}
     assert rejected == {("top", 30), ("top", 120), ("top", 246), ("side", 90)}
     check(layout, board_tracks, expected)
@@ -148,7 +138,7 @@ def test_symmetric_chessboards():
     """Which is which depends on the side of the top camera: names, or its angle, tell it"""
     expected, detections = detect(setup(symmetric=True))
     with pytest.warns(UserWarning, match="camera top: its position is ambiguous"):
-        layout = complete_layout(tracked(detections, SEEN))
+        layout = estimate_camera_layout(tracked(detections, SEEN))
     assert layout.layout_quality["top"]["status"] == "warning"
     board_tracks = tracked(detections, BOTH)
     check(quiet(board_tracks), board_tracks, expected)  # no longer ambiguous
@@ -159,7 +149,7 @@ def test_symmetric_chessboards():
             right = any(numpy.allclose(points[key][order], expected[key]) for order in corner_orders(SHAPE))
             assert right == (same or key[1] == "side")
     with pytest.raises(ValueError, match="keeps their names"):  # the names and the angle disagree
-        complete_layout(tracked(detections, BOTH), given={"top": 180})
+        estimate_camera_layout(tracked(detections, BOTH), given={"top": 180})
 
 
 def test_contradicting_names():
@@ -167,15 +157,15 @@ def test_contradicting_names():
     _, detections = detect(setup())
     wrong = {"blue": {**SEEN["blue"], **CARDINAL["red"]}, "red": {**SEEN["red"], **CARDINAL["blue"]}}
     with pytest.raises(ValueError, match="names of the chessboards of camera top disagree"):
-        complete_layout(tracked(detections, wrong))
+        estimate_camera_layout(tracked(detections, wrong))
     # a camera placed from the others: one image of chessboards almost symmetric does not tell
     # that its names are wrong, it is placed on the other side
     detections["top"] = {0: detections["top"][0]}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        layout = complete_layout(tracked(detections, wrong))
+        layout = estimate_camera_layout(tracked(detections, wrong))
     assert layout.layout_quality["top"]["placed"] == "resection"
-    assert layout.layout_quality["top"]["rotation_to_south"] == pytest.approx(180, abs=5)
+    assert abs(layout.layout_quality["top"]["rotation_to_south"]) == pytest.approx(180, abs=5)
 
 
 def test_rotated_images():
@@ -221,10 +211,10 @@ def test_camera_angles():
     layout = quiet(board_tracks, given={"top": {"rotation_to_south": 0, "inclination": 0}})
     angles = camera_angles(layout, "top")
     assert angles["inclination"] == pytest.approx(2, abs=1)
-    assert angles["rotation_to_south"] == pytest.approx(0, abs=5) or angles["rotation_to_south"] > 355
+    assert angles["rotation_to_south"] == pytest.approx(0, abs=5)
     # no position looks up: the camera is not placed, the report tells why
-    with pytest.warns(UserWarning, match="camera top: its images do not tell the axis of rotation, and it cannot be"):
-        layout = complete_layout(board_tracks, given={"top": {"inclination": 180}})
+    with pytest.warns(UserWarning, match="camera top: no chessboard seen on 3 successive images, and it cannot be"):
+        layout = estimate_camera_layout(board_tracks, given={"top": {"inclination": 180}})
     assert not layout.is_placed("top")
     assert layout.layout_quality["top"]["status"] == "not placed"
 
@@ -234,7 +224,7 @@ def test_reference_with_few_images():
     first = min(detections["side"])
     detections["side"] = {first: detections["side"][first]}
     with pytest.raises(ValueError, match="camera side"):
-        complete_layout(tracked(detections), reference_camera="side")
+        estimate_camera_layout(tracked(detections), reference_camera="side")
 
 
 def test_dump_load(tmp_path):
@@ -247,3 +237,51 @@ def test_dump_load(tmp_path):
     again = Calibration.load(tmp_path / "layout.json")
     assert again.layout_quality == layout.layout_quality
     check(again, board_tracks, expected)
+
+
+def test_single_camera_unnamed():
+    """One camera, no hint: the chessboards are named in the order in which they face it"""
+    _, _, tracked = synthetic_tracks({}, cameras=("top",))
+    with pytest.warns(UserWarning, match="no hint tells which chessboards are blue, red"):
+        layout = estimate_camera_layout(tracked)
+    assert sorted(layout._targets) == ["blue", "red"]
+    report = layout.layout_quality["top"]
+    assert report["placed"] == "reference" and report["status"] == "warning"
+    assert -180 < report["rotation_to_south"] <= 180
+
+
+def test_more_chessboards():
+    """Two chessboards found, one declared: the other one gets a number"""
+    _, _, tracked = synthetic_tracks({}, cameras=("top",))
+    one = BoardTracks([next(iter(tracked.boards.values()))])
+    one.add_camera("top", SIZES["top"], tracked.focal_length("top"), tracked.tracks("top"), [[], []])
+    with pytest.warns(UserWarning, match="2 chessboards found, 1 declared"):
+        layout = estimate_camera_layout(one)
+    assert sorted(layout._targets) == ["1", "blue"]
+    assert layout.layout_quality["top"]["status"] == "warning"
+
+
+def test_conflicting_tracks():
+    """Two tracks of one chessboard, named differently"""
+    _, _, tracked = synthetic_tracks({}, cameras=("top",))
+    first = tracked.tracks("top")[0]
+    rotations = list(first)
+    halves = [{r: first[r] for r in rotations[:30]}, {r: first[r] for r in rotations[30:]}]
+    tracked.add_camera("top", SIZES["top"], tracked.focal_length("top"), halves + tracked.tracks("top")[1:],
+                       [["blue"], ["red"], ["blue", "red"]])
+    with pytest.raises(ValueError, match="one chessboard has tracks named"):
+        estimate_camera_layout(tracked)
+
+
+def test_one_image():
+    """A single camera, with one image: its focal length only"""
+    _, _, tracked = synthetic_tracks({})
+    single = BoardTracks(tracked.boards.values())
+    single.add_camera("top", SIZES["top"], 4500, [{0: t[0]} for t in tracked.tracks("top") if 0 in t])
+    with pytest.warns(UserWarning, match="only its focal length is known"):
+        layout = estimate_camera_layout(single)
+    assert not layout.is_placed("top") and layout._targets == {} and "not placed" in str(layout)
+    camera = layout._cameras["top"]
+    assert camera._focal_length_x == 4500 and (camera._width_image, camera._height_image) == SIZES["top"]
+    report = layout.layout_quality["top"]
+    assert report["status"] == "not placed" and report["images"] == 1 and report["detections"] == 2
